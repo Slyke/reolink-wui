@@ -205,9 +205,12 @@ for (const database of dbs) test('authorization, operations and live revocation:
   assert.deepEqual((await readAppearance()).json(), {appearance:custom});
 
   assert.equal((await incoming({ path:'/status' })).statusCode, 401);
-  assert.deepEqual((await incoming({ path:'/status',headers:denied })).json(), { upstreams: [] });
+  const restrictedStatus = (await incoming({ path:'/status',headers:denied })).json();
+  assert.deepEqual(restrictedStatus.upstreams, []);
+  assert.deepEqual(Object.keys(restrictedStatus.build).sort(), ['buildDate','buildHash','ciRunId','gitDirty','gitSha','version']);
   const status = await incoming({ path:'/status',headers:allowed });
   assert.equal(status.statusCode, 200);
+  assert.deepEqual(status.json().build, restrictedStatus.build);
   assert.deepEqual(status.json().upstreams, [{
     id:'lab', label:'Fixture bridge', connections:[
       { id:'http', transport:'HTTP', uses:['api','commands','callbacks'], state:'online' },
@@ -322,7 +325,7 @@ for (const database of dbs) test('authorization, operations and live revocation:
   await later.cancel();
   assert.equal(bridge.counts().mediaOpened,1);
   assert.equal((await grant(viewer,'none')).statusCode,200);
-  assert.deepEqual((await incoming({ path:'/status', headers:denied })).json(), { upstreams: [] });
+  assert.deepEqual((await incoming({ path:'/status', headers:denied })).json(), restrictedStatus);
   await expectMediaClosed(reader);
   assert.equal((await second.read()).done,false);
   assert.equal(bridge.counts().mediaClosed,0);

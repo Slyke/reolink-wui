@@ -4,6 +4,7 @@ import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastif
 import { z } from 'zod';
 import { wirePath, type Config } from './config.js';
 import { openDb } from './db.js';
+import { runtimeBuild } from './build-info.js';
 import { correlationPattern } from '../shared/urls.js';
 import { forwardProofHeader, samePeer, sameSecret } from './trusted-proxy.js';
 import { classifyLegacyIdentities } from './identities.js';
@@ -109,7 +110,7 @@ export const api = async ({ config, tls }: { config: Config; tls?: ServerOptions
 
   app.get(path + '/status', async request => {
     const { account } = await runtime.auth.require({ request });
-    return { upstreams: await runtime.upstreams({ account }) };
+    return { build: runtimeBuild, upstreams: await runtime.upstreams({ account }) };
   });
 
   cameraRoutes({ api: app, path, runtime });

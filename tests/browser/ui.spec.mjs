@@ -131,8 +131,10 @@ for (const mode of ['browser','proxy']) {
       outgoing.on('close',() => proxy.destroy());
       incoming.pipe(proxy);
     }).listen(ingressPort,'127.0.0.1') : undefined;
+    const webCommit = '1234567890abcdef1234567890abcdef12345678';
     const ui = spawn(process.execPath,['build/index.js'], {
-      env:{...process.env,WUI_CONFIG:file,ORIGIN:publicOrigin,HOST:'127.0.0.1',PORT:String(uiPort)}, stdio:'ignore'
+      env:{...process.env,WUI_CONFIG:file,ORIGIN:publicOrigin,HOST:'127.0.0.1',PORT:String(uiPort),
+        APP_VERSION:'web-test',APP_GIT_SHA:webCommit,APP_BUILD_HASH:webCommit.slice(0,12)}, stdio:'ignore'
     });
     try {
       await app.listen({ host:'127.0.0.1',port:apiPort });
@@ -1407,6 +1409,20 @@ for (const mode of ['browser','proxy']) {
 
       await page.getByRole('link',{name:'Status',exact:true}).click();
       await expect(page).toHaveURL(publicOrigin+'/status');
+      const webBuild = page.getByRole('region',{name:'Web UI',exact:true});
+      const apiBuild = page.getByRole('region',{name:'API',exact:true});
+      await expect(webBuild.getByText('web-test',{exact:true})).toBeVisible();
+      await expect(webBuild.getByText(webCommit,{exact:true})).toBeVisible();
+      await expect(webBuild.getByText(webCommit.slice(0,12),{exact:true})).toBeVisible();
+      const statusUrl = publicOrigin + prefix + '/v1/status';
+      const currentStatus = await (await page.request.get(statusUrl)).json();
+      await expect(apiBuild.locator('dd').first()).toHaveText(currentStatus.build.version ?? 'Not reported');
+      await page.route(statusUrl, route => route.fulfill({json:{upstreams:currentStatus.upstreams}}));
+      await page.getByRole('button',{name:'Refresh',exact:true}).click();
+      await expect(apiBuild.getByText('Not reported',{exact:true})).toHaveCount(1);
+      await expect(apiBuild.locator('dl')).toHaveCount(0);
+      await expect(webBuild.getByText(webCommit,{exact:true})).toBeVisible();
+      await page.unroute(statusUrl);
       const upstreamTable = page.getByRole('table');
       const fixtureRows=upstreamTable.getByRole('row').filter({hasText:'Fixture bridge'});
       const eventRows=fixtureRows.filter({hasText:'Events and camera state'});

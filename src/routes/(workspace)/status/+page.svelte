@@ -3,8 +3,17 @@
   import { api, errorText, t } from '$lib/api.js';
   import { useWorkspace } from '$lib/workspace.js';
   import type { Upstream } from '../../../../shared/upstreams.js';
+  import type { PageData } from './$types';
 
+  type BuildInfo = PageData['uiBuild'];
+  let { data }: { data: PageData } = $props();
   const workspace = useWorkspace();
+  let apiBuild = $state<BuildInfo | null>(null);
+  const unreported = t('build-unreported');
+  const builtAtUtc = (value: string | null) => {
+    const timestamp = value ? Date.parse(value) : NaN;
+    return Number.isFinite(timestamp) ? new Date(timestamp).toISOString().slice(0, 19).replace('T', ' ') : unreported;
+  };
   let upstreams = $state<Upstream[]>([]);
   let busy = $state(false);
   let loaded = $state(false);
@@ -14,9 +23,12 @@
     if (busy) return;
     busy = true;
     try {
-      upstreams = (await api<{ upstreams: Upstream[] }>({ path: '/api/v1/status' })).upstreams;
+      const status = await api<{ upstreams: Upstream[]; build?: BuildInfo }>({ path: '/api/v1/status' });
+      upstreams = status.upstreams;
+      apiBuild = status.build ?? null;
       error = '';
     } catch (err) {
+      apiBuild = null;
       upstreams = [];
       error = errorText(err);
     } finally {
@@ -34,11 +46,39 @@
 
 <svelte:head><title>{t('status-page')} · {t('title')}</title></svelte:head>
 
+{#snippet buildDetails(label: string, build: BuildInfo | null)}
+  <section class="stack" aria-label={label}>
+    <h3>{label}</h3>
+    {#if build}
+      <dl class="build-facts">
+        <dt>{t('build-version')}</dt><dd>{build.version ?? unreported}</dd>
+        <dt>{t('build-short-commit')}</dt><dd><code>{build.buildHash ?? unreported}</code></dd>
+        <dt>{t('build-full-commit')}</dt><dd><code>{build.gitSha ?? unreported}</code></dd>
+        <dt>{t('build-time-utc')}</dt><dd>{builtAtUtc(build.buildDate)}</dd>
+        <dt>{t('build-source-tree')}</dt><dd>{build.gitDirty == null ? unreported : t(build.gitDirty ? 'build-modified' : 'build-clean')}</dd>
+        <dt>{t('build-ci-run')}</dt><dd>{build.ciRunId ?? unreported}</dd>
+      </dl>
+    {:else}
+      <p class="muted">{t(loaded ? 'build-unreported' : 'loading')}</p>
+    {/if}
+  </section>
+{/snippet}
+
 <div class="row between">
   <h1>{t('status-page')}</h1>
   <button disabled={busy} onclick={refresh}>{t('refresh')}</button>
 </div>
 {#if error}<p class="error" role="alert">{error}</p>{/if}
+<section class="panel stack" aria-labelledby="build-title">
+  <h2 class="panel-title" id="build-title">{t('build-information')}</h2>
+  {#if data.uiBuild.gitSha && apiBuild?.gitSha && data.uiBuild.gitSha !== apiBuild.gitSha}
+    <p class="notice">{t('build-commit-mismatch')}</p>
+  {/if}
+  <div class="grid">
+    {@render buildDetails(t('build-web-ui'), data.uiBuild)}
+    {@render buildDetails(t('build-api'), apiBuild)}
+  </div>
+</section>
 <section class="panel stack" aria-labelledby="upstream-title">
   <h2 class="panel-title" id="upstream-title">{t('upstream-connections')}</h2>
   {#if !loaded}
@@ -81,3 +121,15 @@
     {/if}
   {/if}
 </section>
+
+<style>
+  .build-facts {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: .35rem .85rem;
+    margin: 0;
+  }
+  .build-facts dt { color: var(--color-text-muted); }
+  .build-facts dd { margin: 0; overflow-wrap: anywhere; }
+  .build-facts code { user-select: all; }
+</style>

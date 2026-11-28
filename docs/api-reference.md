@@ -192,7 +192,7 @@ Content-Type: application/json
 
 #### `GET /api/v1/status`
 
-Signed-in connection status. Entries are scoped to the caller. Each connection reports its uses, transport and state. Failover configurations may also report `feed` as `active` or `standby`.
+Returns the running WUI API build and the caller’s upstream connections. The Status page reads the web UI build from the server that serves the page. Each build field comes from the runtime image and is `null` when unavailable. Each connection reports its uses, transport and state. Failover configurations may also report `feed` as `active` or `standby`.
 
 ```http
 GET /api/v1/status HTTP/1.1
@@ -201,6 +201,14 @@ HTTP/1.1 200 OK
 Content-Type: application/json
 
 {
+  "build": {
+    "version": "v0.1.0",
+    "buildHash": "c374e6d387af",
+    "gitSha": "c374e6d387af84b8fa5bfba50f1e34e0f2bea0e6",
+    "buildDate": "2026-11-28T20:16:42Z",
+    "gitDirty": false,
+    "ciRunId": "local"
+  },
   "upstreams": [
     {
       "id": "home",

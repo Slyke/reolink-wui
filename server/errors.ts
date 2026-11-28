@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import logger from './styleguide-logger.cjs';
+import { runtimeBuild } from './build-info.js';
 import codes from './errors.json' with { type: 'json' };
 
 export let logs = logger.debugAndErrors({ errorCodeMap: codes }) as {
@@ -16,9 +17,9 @@ export const recordError = ({ key, caller, correlationId = randomUUID(), context
 
 export const buildInfo = {
   service: 'reolink-wui',
-  version: process.env.APP_VERSION ?? '0.1.0',
-  buildHash: process.env.APP_BUILD_HASH ?? 'unknown',
-  buildDate: process.env.APP_BUILD_DATE ?? 'unknown'
+  version: runtimeBuild.version ?? '0.1.0',
+  buildHash: runtimeBuild.buildHash ?? 'unknown',
+  buildDate: runtimeBuild.buildDate ?? 'unknown'
 };
 
 export class Failure extends Error {
