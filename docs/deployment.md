@@ -137,6 +137,8 @@ Use a dedicated Valkey key prefix per deployment. Enable Valkey persistence to s
 
 ## Database and probes
 
+On startup, `DATABASE_SCHEMA_UNSUPPORTED` reports the database version and the highest version the API can read. Deploy an API image that supports the stored version. The startup check preserves the database on failure.
+
 For SQLite use a single API process with its database and WAL on a protected persistent local volume. Use `sqlite3 PATH ".backup 'backup.sqlite'"` for a consistent backup; stop the API before restoring and keep backups protected. For PostgreSQL use `database: { driver: "postgres", url: "${WUI_DATABASE_URL}", tls: { ca: "${file:pg-ca.pem}" } }`. Set `database.tls` to `false` to connect over plain TCP, including to a PostgreSQL Service on a trusted private network. Supply credentials through the environment or a mounted file. Configure TLS in the `tls` field. Take regular `pg_dump -Fc` backups and restore to a fresh database with `pg_restore` before switching the API. Both drivers apply the same versioned migrations on startup. Protect and back up the bridge vault independently of the WUI database.
 
 `/livez` checks the process. `/readyz` checks the API's database, selected bridge transports and required OIDC discovery with bounded timeouts. Individual camera offline/stale status is shown only to authorized users. In browser layout route public probes to the API when probing the whole deployment; in proxy layout UI readiness follows the API. Set `LOG_CONSOLE_ENABLED`, `LOG_CONSOLE_FORMAT`, `LOG_CONSOLE_LEVELS`, and `LOG_RUNTIME_ENABLED` using the shared logger contract. The WUI logs generated correlation IDs and safe error keys. Do not log cookies, enrollment request bodies, or upstream payloads at ingress.

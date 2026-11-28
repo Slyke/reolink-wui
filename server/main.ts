@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { createSecureContext } from 'node:tls';
 import { api } from './api.js';
 import { readConfig, type Config } from './config.js';
-import { boot, logs } from './errors.js';
+import { boot, buildInfo, logs } from './errors.js';
+import { DatabaseSchemaError } from './db.js';
 
 const tlsOptions = ({ config }: { config: Config }) => {
   const tls = config.listen.tls;
@@ -33,12 +34,20 @@ const tlsOptions = ({ config }: { config: Config }) => {
   }
 };
 
+let startupStage = 'configuration';
+
 const start = async () => {
   process.umask(0o077);
   const config = readConfig();
+  startupStage = 'TLS setup';
   const tls = tlsOptions({ config });
+  startupStage = 'API initialization';
   const { app } = await api({ config, tls });
-  if (config.database.driver === 'sqlite' && config.database.path !== ':memory:') await chmod(config.database.path, 0o600);
+  if (config.database.driver === 'sqlite' && config.database.path !== ':memory:') {
+    startupStage = 'SQLite file permissions';
+    await chmod(config.database.path, 0o600);
+  }
+  startupStage = 'HTTP listener setup';
   await app.listen({ host: config.listen.host, port: config.listen.port });
   boot({ caller: 'api::start' });
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
@@ -50,7 +59,21 @@ const start = async () => {
   }
 };
 
-void start().catch(() => {
-  logs.generateError({ caller: 'api::start', reason: 'API startup failed. Check private configuration and dependency connectivity.', errorKey: 'CONFIG_INVALID', includeStackTrace: false });
+void start().catch((error: unknown) => {
+  const context = { buildHash: buildInfo.buildHash, stage: startupStage };
+  if (error instanceof DatabaseSchemaError) {
+    logs.generateError({
+      caller: 'api::start', reason: error.message, errorKey: 'DATABASE_SCHEMA_UNSUPPORTED', includeStackTrace: false,
+      context: { ...context, stage: 'database migration', databaseVersion: error.databaseVersion, supportedVersion: error.supportedVersion }
+    });
+  } else {
+    const code = error instanceof Error && 'code' in error ? error.code : undefined;
+    const systemCode = typeof code === 'string' && /^[A-Z0-9_]{2,48}$/.test(code) ? code : undefined;
+    logs.generateError({
+      caller: 'api::start', reason: `API startup failed during ${startupStage}.`,
+      errorKey: startupStage === 'configuration' ? 'CONFIG_INVALID' : 'API_START_FAILED', includeStackTrace: false,
+      context: { ...context, systemCode }
+    });
+  }
   process.exit(1);
 });

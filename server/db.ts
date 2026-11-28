@@ -232,6 +232,14 @@ const openPostgres = ({ config }: { config: Extract<Config['database'], { driver
   };
 };
 
+export class DatabaseSchemaError extends Error {
+  constructor(readonly databaseVersion: number, readonly supportedVersion: number) {
+    super(databaseVersion > supportedVersion
+      ? `Database schema ${databaseVersion} is newer than this API supports (through ${supportedVersion}).`
+      : `Database migration history through version ${databaseVersion} is incomplete. This API supports through ${supportedVersion}.`);
+  }
+}
+
 export const openDb = async ({ config }: { config: Config['database'] }) => {
   const sql = config.driver === 'sqlite' ? openSqlite({ path: config.path }) : openPostgres({ config });
   try {
@@ -239,7 +247,7 @@ export const openDb = async ({ config }: { config: Config['database'] }) => {
       await query('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY)');
       const applied = await query<{ version: number }>('SELECT version FROM schema_version ORDER BY version');
       if (applied.length > migrations.length || applied.some((row, index) => row.version !== index + 1)) {
-        throw new Error('Unrecognized database schema');
+        throw new DatabaseSchemaError(applied.at(-1)?.version ?? 0, migrations.length);
       }
       for (let index = applied.length; index < migrations.length; index++) {
         await query(migrations[index]);
