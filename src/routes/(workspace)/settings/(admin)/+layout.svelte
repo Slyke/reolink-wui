@@ -1,12 +1,13 @@
 <script lang="ts">
+  import RequestFeedback from '$lib/RequestFeedback.svelte';
   import { onMount, setContext } from 'svelte';
-  import { api, errorText, operationId, outcomeText, t, type Outcome } from '$lib/api.js';
+  import { api, errorFeedback, operationId, outcomeFeedback, t, type Outcome, type Feedback } from '$lib/api.js';
   import { adminKey, useWorkspace, type AdminContext, type AdminData } from '$lib/workspace.js';
 
   let { children } = $props();
   const workspace = useWorkspace();
   let data = $state<AdminData>();
-  let busy = $state(false), message = $state(''), error = $state('');
+  let busy = $state(false), message = $state<Feedback>(''), error = $state<Feedback>('');
   const path = '/api/v1/admin';
 
   const refresh = async () => {
@@ -15,11 +16,11 @@
       data = await api<AdminData>({ path });
       error = '';
     } catch (err) {
-      error = errorText(err);
+      error = errorFeedback(err);
     }
   };
 
-  const mutate: AdminContext['mutate'] = async ({ suffix, body, method = 'POST', announce = true }) => {
+  const mutate: AdminContext['mutate'] = async ({ suffix, body, method = 'POST', onResult }) => {
     busy = true;
     message = '';
     error = '';
@@ -27,11 +28,15 @@
       const value = await api<Outcome>({
         path: path + suffix, method, csrf: workspace.current().csrf, body: { operationId: operationId(), ...body }
       });
-      message = announce || value.outcome !== 'confirmed' ? outcomeText(value) : '';
+      const result = outcomeFeedback(value);
+      if (onResult) onResult(result);
+      else message = result;
       await refresh();
       return value.outcome === 'confirmed';
     } catch (err) {
-      error = errorText(err);
+      const result = errorFeedback(err);
+      if (onResult) onResult(result);
+      else error = result;
       return false;
     } finally {
       busy = false;
@@ -45,8 +50,8 @@
 {#if !workspace.current().user.admin}
   <p class="panel error" role="alert">{t('error-ACCESS_DENIED')}</p>
 {:else}
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
-  {#if message}<p role="status">{message}</p>{/if}
+  {#if error}<p class="error" role="alert"><RequestFeedback value={error} failed /></p>{/if}
+  {#if message}<p role="status"><RequestFeedback value={message} /></p>{/if}
   {#if data}
     {@render children()}
   {:else if !error}

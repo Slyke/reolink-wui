@@ -1,6 +1,7 @@
 <script lang="ts">
+  import RequestFeedback from './RequestFeedback.svelte';
   import { onDestroy } from 'svelte';
-  import { api, errorText, operationId, outcomeText, t, type Outcome } from './api.js';
+  import { api, apiResponse, errorFeedback, operationId, outcomeFeedback, t, type Outcome, type CallResult, type Feedback } from './api.js';
   import { cameraStatus, type Camera, type CameraDetail, type CameraEvent } from './models.js';
 
   import CameraPtz from './CameraPtz.svelte';
@@ -8,7 +9,7 @@
   import EventFeed from './EventFeed.svelte';
 
   let { previewTag, pushConnected, camera, events, historyError, csrf, revision, alertFrameRequest, administer }: {
-    previewTag?: string; pushConnected?: boolean; camera: Camera; events: CameraEvent[]; historyError: boolean; csrf: string; revision: number;
+    previewTag?: string; pushConnected?: boolean; camera: Camera; events: CameraEvent[]; historyError?: CallResult; csrf: string; revision: number;
     alertFrameRequest: number; administer: boolean
   } = $props();
   let info = $state<CameraDetail>();
@@ -19,10 +20,10 @@
   let busy = $state(false);
   let disposed = false;
   let snapshotButton = $state<HTMLButtonElement>();
-  let message = $state(''), error = $state('');
+  let message = $state<Feedback>(''), error = $state<Feedback>('');
   const base = $derived('/api/v1/cameras/' + camera.id);
   const online = $derived(camera.availability.online === true && !camera.availability.stale);
-  const result = (value: Outcome) => { message = outcomeText(value); };
+  const result = (value: Outcome) => { message = outcomeFeedback(value); };
   const refresh = async () => {
     try { info = await api<CameraDetail>({ path: base }); } catch { info = undefined; }
   };
@@ -37,14 +38,14 @@
   const snapshot = async () => {
     busy = true; error = ''; message = '';
     try {
-      const value = await api<Blob | Outcome>({ path: base + '/snapshots', method: 'POST', image: true, csrf, body: { operationId: operationId() } });
+      const { data: value, correlationId } = await apiResponse<Blob | Outcome>({ path: base + '/snapshots', method: 'POST', image: true, csrf, body: { operationId: operationId() } });
       if (disposed) return;
       if (value instanceof Blob) {
         closeSnapshot();
         capture = URL.createObjectURL(value);
-        message = t('confirmed');
+        message = { status: 'confirmed', correlationId };
       } else result(value);
-    } catch (err) { error = errorText(err); }
+    } catch (err) { error = errorFeedback(err); }
     finally { busy = false; }
   };
   onDestroy(() => { disposed = true; closeSnapshot(); });
@@ -61,8 +62,8 @@
       {#if camera.hardware}<span>· {camera.hardware}</span>{/if}
       {#if camera.firmware}<span>· {camera.firmware}</span>{/if}
     </div>
-    {#if error}<p role="alert" class="error">{error}</p>{/if}
-    {#if message}<p role="status">{message}</p>{/if}
+    {#if error}<p role="alert" class="error"><RequestFeedback value={error} failed /></p>{/if}
+    {#if message}<p role="status"><RequestFeedback value={message} /></p>{/if}
   </section>
   <div class="monitor-columns" class:with-ptz={showPtz}>
     <section class="panel stack" aria-labelledby={liveTitle}>

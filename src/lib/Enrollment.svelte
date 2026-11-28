@@ -1,7 +1,8 @@
 <script lang="ts">
+  import RequestFeedback from './RequestFeedback.svelte';
   import { onDestroy, onMount } from 'svelte';
   import type { IScannerControls } from '@zxing/browser';
-  import { api, errorText, operationId, outcomeText, t, type Outcome } from './api.js';
+  import { api, errorFeedback, operationId, outcomeFeedback, t, type Outcome, type Feedback } from './api.js';
   import type { BridgeSummary } from './models.js';
   import QrDialog, { type QrDialogHandle } from './QrDialog.svelte';
   import SearchSelect from './SearchSelect.svelte';
@@ -27,7 +28,7 @@
   let scanOn = $state(false), scanner: IScannerControls | undefined;
   let renew: ReturnType<typeof setTimeout> | undefined;
   let scanGeneration = 0, targetGeneration = 0;
-  let message = $state(''), failure = $state(''), busy = $state(false);
+  let message = $state<Feedback>(''), failure = $state<Feedback>(''), busy = $state(false);
   let selected = $state('');
   let enrollments = $state<{ id: string; bridge_id: string }[]>([]);
   let canEnableRtsp = $state(false), enableRtsp = $state(true);
@@ -105,7 +106,7 @@
     try {
       const result = await api<CameraIdentity>({ path: '/api/v1/admin/bridges/' + bridge + '/enrollment-targets/identify?' + query });
       if (generation === lookupGeneration) identified = result;
-    } catch (error) { if (generation === lookupGeneration) failure = errorText(error); }
+    } catch (error) { if (generation === lookupGeneration) failure = errorFeedback(error); }
     finally { if (generation === lookupGeneration) lookupState = 'finished'; }
   };
   const loadTargets = async () => {
@@ -124,7 +125,7 @@
         target = targets.length === 1 ? targets[0] : '';
         targetsLoaded = true;
       }
-    } catch (error) { if (generation === targetGeneration) failure = errorText(error); }
+    } catch (error) { if (generation === targetGeneration) failure = errorFeedback(error); }
   };
   const load = async (restore = false) => {
     try {
@@ -133,7 +134,7 @@
         selected = enrollments[0].id;
         await enroll('status');
       }
-    } catch (error) { failure = errorText(error); }
+    } catch (error) { failure = errorFeedback(error); }
   };
   const enroll = async (action: 'start' | 'resume' | 'import' | 'status') => {
     busy = true; failure = ''; message = ''; progress = undefined;
@@ -149,7 +150,7 @@
             uid: camera?.uid ?? (uid || undefined), serial: camera ? camera.serial || undefined : serial || undefined, method, enableRtsp: canEnableRtsp && enableRtsp ? true : undefined, confirmation: confirmed }
         });
         progress = value.data;
-        message = outcomeText(value);
+        message = outcomeFeedback(value);
         wipeWifi(); confirmed = false; identityDialog?.close();
         await load();
       } else if (selected) {
@@ -159,11 +160,11 @@
         } else {
           const value = await api<Outcome>({ path: path + '/resume', method: 'POST', csrf, body: { operationId: id, method: action === 'import' ? 'import' : undefined } });
           progress = value.data;
-          message = outcomeText(value);
+          message = outcomeFeedback(value);
         }
       }
       if (progress?.status === 'active' && progress.cameraId) await refreshInventory();
-    } catch (error) { failure = errorText(error); }
+    } catch (error) { failure = errorFeedback(error); }
     finally { busy = false; }
   };
   onMount(() => {
@@ -179,8 +180,8 @@
 <section class="panel stack">
   <h2 class="panel-title">{t('enrollment')}</h2>
   <p class="muted">{t('enrollment-copy')}</p>
-  {#if failure}<p class="error" role="alert">{failure}</p>{/if}
-  {#if message}<p role="status">{message}</p>{/if}
+  {#if failure}<p class="error" role="alert"><RequestFeedback value={failure} failed /></p>{/if}
+  {#if message}<p role="status"><RequestFeedback value={message} /></p>{/if}
   <div class="stack">
     <div class="form-grid">
       <label>{t('uid')}<input value={uid} oninput={event => setUid(event.currentTarget.value)} maxlength="40" autocomplete="off" /></label>

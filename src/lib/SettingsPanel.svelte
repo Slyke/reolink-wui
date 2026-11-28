@@ -1,7 +1,8 @@
 <script lang="ts">
+  import RequestFeedback from './RequestFeedback.svelte';
   import { onMount } from 'svelte';
   import { aiClasses, type AiClass, type SettingsGroup, type TimeLapse } from '../../shared/access.js';
-  import { api, errorText, operationId, outcomeText, t, type Outcome } from './api.js';
+  import { api, errorFeedback, operationId, outcomeFeedback, t, type Outcome, type Feedback } from './api.js';
   import TimeLapseEditor from './TimeLapseEditor.svelte';
   import InfoTip from './InfoTip.svelte';
   import type { Camera } from './models.js';
@@ -31,7 +32,8 @@
   let alertData = $state<{ values: Values; rules: Rule[] }>();
   let drafts = $state<Partial<Record<Field, number | null>>>({});
   let lightDuration = $state(60);
-  let busy = $state(false), reading = $state(false), message = $state(''), failed = $state(false);
+  let busy = $state(false), reading = $state(false), message = $state<Feedback>(''), failed = $state(false);
+  let refreshError = $state<Feedback>('');
   let messageGroup = $state<SettingsGroup>();
   let inFlight: Promise<void> | undefined;
 
@@ -81,6 +83,7 @@
     const groups = shown.filter(group => capabilities[group]?.read);
     const fresh = manual && online && camera.capabilities.freshSettings;
     reading = true;
+    refreshError = '';
     if (manual) { messageGroup = undefined; message = t('pending'); failed = false; }
     const reads = groups.map(group => read({
       group, fresh: fresh || (group === 'time_lapse' && online && camera.capabilities.freshSettings)
@@ -91,7 +94,7 @@
       const failure = results[index];
       if (!manual && index >= 0) messageGroup = groups[index];
       failed = !!failure;
-      message = failure?.status === 'rejected' ? errorText(failure.reason) : '';
+      message = failure?.status === 'rejected' ? errorFeedback(failure.reason) : '';
     });
     inFlight = pending;
     try { await pending; return !failed; }
@@ -116,7 +119,7 @@
 
   const change = async ({ group, fields, alert = false }: { group: SettingsGroup; fields: Record<string, unknown>; alert?: boolean }) => {
     if (disabled) return;
-    busy = true; messageGroup = group; message = t('pending'); failed = false;
+    busy = true; refreshError = ''; messageGroup = group; message = t('pending'); failed = false;
     try {
       const value = await api<Outcome>({
         path: base + (alert ? '/alerts/motion' : '/settings/' + group), method: 'PATCH', csrf,
@@ -124,7 +127,7 @@
       });
       const rejection = value.reason === 'CAMERA_TIME_LAPSE_REJECTED' && value.cameraStatus !== undefined
         ? t('lapse-camera-status', {status:value.cameraStatus}) : undefined;
-      message = outcomeText(value, rejection);
+      message = outcomeFeedback(value, rejection);
       failed = ['rejected', 'unknown'].includes(value.outcome) || (group === 'time_lapse' && value.outcome === 'unverified');
       const received = value.data as Values | undefined;
       if (value.outcome === 'confirmed' && received) {
@@ -135,11 +138,11 @@
         if (fields.setting === 'ai_detection') resetAi();
       }
     } catch (error) {
-      message = errorText(error); failed = true;
+      message = errorFeedback(error); failed = true;
     } finally {
       if (failed && group === 'time_lapse' && online && capabilities.time_lapse?.read && camera.capabilities.freshSettings) {
         try { await read({group, fresh:true}); }
-        catch (error) { message += ' ' + errorText(error); }
+        catch (error) { refreshError = errorFeedback(error); }
       }
       busy = false;
     }
@@ -148,7 +151,7 @@
 
 {#if shown.length || (groups.includes('image') && camera.capabilities.imageOrientation) || (showAlerts && (camera.capabilities.alerts.read || camera.capabilities.alerts.write))}
   <div class="stack">
-    {#if message && messageGroup !== 'time_lapse'}<p class:error={failed} role="status">{message}</p>{/if}
+    {#if message && messageGroup !== 'time_lapse'}<p class:error={failed} role={failed ? 'alert' : 'status'}><RequestFeedback value={message} {failed} /></p>{/if}
     <div class="grid">
       {#each shown as group (group)}
         {@const caps = capabilities[group]}
@@ -254,7 +257,8 @@
                   save={fields => change({ group, fields })} />
               {/key}
             {:else}<p class="muted">{t('settings-not-read')}</p>{/if}
-            {#if message && messageGroup === group}<p class:error={failed} role={failed ? 'alert' : 'status'}>{message}</p>{/if}
+            {#if message && messageGroup === group}<p class:error={failed} role={failed ? 'alert' : 'status'}><RequestFeedback value={message} {failed} /></p>{/if}
+            {#if refreshError && messageGroup === group}<p role="alert"><RequestFeedback value={refreshError} /></p>{/if}
           {:else if selectedClass}
             {@const type = selectedClass}
             {@const name = t(type)}

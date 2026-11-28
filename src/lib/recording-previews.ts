@@ -1,4 +1,5 @@
-import { api, UiError, url } from './api.js';
+import { createSubscriber } from 'svelte/reactivity';
+import { api, responseError, UiError, url } from './api.js';
 import { TimelineScanQueue } from '../../shared/timeline-scan-queue.js';
 import { ScannedPhotoTimes } from '../../shared/recording-timeline.js';
 import type { TimelinePhoto } from '../../shared/recordings.js';
@@ -6,7 +7,7 @@ import { recordingTime, type RecordingGroup } from '../../shared/recording-group
 import { RecordingPreviewCache, recordingPreviewLifetime, type RecordingFrame } from '../../shared/recording-preview-cache.js';
 
 type Frame = RecordingFrame<Blob>;
-type ViewedFrame = {cache: RecordingPreviews; recording: string; src: string; offset: number; jpeg: Blob};
+type ViewedFrame = {src: string; offset: number; jpeg: Blob; time:number};
 type Job = { result: Promise<Frame>; controller: AbortController; readers: number };
 
 async function retryBusy<T>(signal:AbortSignal, load:() => Promise<T>):Promise<T> {
@@ -32,12 +33,63 @@ export class RecordingPreviews extends RecordingPreviewCache<Blob> {
   private viewed = new Map<string, Map<number, ViewedFrame>>();
   private objectUrls = new Map<Blob, {src:string; decoded:Promise<void>}>();
   private closed = false;
+  private byTime:ViewedFrame[] = [];
+  private sweeps:{from:number;to:number}[] = [];
+  private notifyViewed?:() => void;
+  private trackViewed = createSubscriber(update => {
+    this.notifyViewed = update;
+    return () => { this.notifyViewed = undefined; };
+  });
+
+  private timeIndex(time:number) {
+    let low = 0, high = this.byTime.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (this.byTime[mid].time < time) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  }
+
+  rememberSweep(from:number, to:number) {
+    const start = Math.min(from,to), end = Math.max(from,to);
+    const i = this.sweeps.findIndex(range => range.to >= start);
+    if (i === -1) this.sweeps.push({from:start,to:end});
+    else {
+      const first = this.sweeps[i];
+      if (first.from <= start && first.to >= end) return;
+      let j = i;
+      while (j < this.sweeps.length && this.sweeps[j].from <= end) j++;
+      this.sweeps.splice(i,j-i,{from:Math.min(start,first.from),to:Math.max(end,this.sweeps[j-1]?.to ?? end)});
+    }
+    this.notifyViewed?.();
+  }
+
+  timelineFrame(recording:string|undefined, offset:number, time:number) {
+    this.trackViewed();
+    const exact = recording && this.viewedFrame(recording,offset);
+    if (exact) return exact;
+    const range = this.sweeps.find(range => range.from <= time && time <= range.to);
+    if (range) {
+      const i = this.timeIndex(time);
+      const before = this.byTime[i-1], after = this.byTime[i];
+      const left = before && before.time >= range.from ? before : undefined;
+      const right = after && after.time <= range.to ? after : undefined;
+      if (left && right) return time-left.time <= right.time-time ? left : right;
+      if (left || right) return left ?? right;
+    }
+    let nearest:ViewedFrame|undefined;
+    for (const frame of recording ? this.viewed.get(recording)?.values() ?? [] : []) {
+      if (!nearest || Math.abs(frame.offset-offset) < Math.abs(nearest.offset-offset)) nearest = frame;
+    }
+    return nearest;
+  }
 
   viewedFrame(clip:string, offset:number) {
     return this.viewed.get(clip)?.get(offset);
   }
 
-  async keepViewed(clip:string, offset:number, frame:Frame):Promise<ViewedFrame> {
+  private async keepViewed(clip:string, offset:number, startTime:number, frame:Frame):Promise<ViewedFrame> {
     const previous = this.viewedFrame(clip, offset);
     if (previous) return previous;
     if (this.closed) throw new DOMException('Timeline closed','AbortError');
@@ -55,30 +107,20 @@ export class RecordingPreviews extends RecordingPreviewCache<Blob> {
     }
     await image.decoded;
     if (this.closed) throw new DOMException('Timeline closed','AbortError');
-    const result = {cache:this, recording:clip, src:image.src, offset:frame.offsetMs, jpeg:frame.jpeg};
+    const result = {src:image.src, offset:frame.offsetMs, jpeg:frame.jpeg, time:startTime + frame.offsetMs};
     let frames = this.viewed.get(clip);
     if (!frames) { frames = new Map(); this.viewed.set(clip,frames); }
     frames.set(offset,result);
     if (!frames.has(frame.offsetMs)) frames.set(frame.offsetMs,result);
+    const i = this.timeIndex(result.time);
+    if (this.byTime[i]?.time !== result.time) this.byTime.splice(i,0,result);
+    this.notifyViewed?.();
     return result;
   }
   override exact(clip:string,offset:number){
     const pinned=this.viewedFrame(clip,offset);
     return pinned?{jpeg:pinned.jpeg,offsetMs:pinned.offset}:super.exact(clip,offset);
   }
-  override nearest(clip:string, offset:number) {
-    let closest = super.nearest(clip,offset);
-    const frames = this.viewed.get(clip);
-    if (frames) {
-      for (const frame of frames.values()) {
-        if (!closest || Math.abs(frame.offset-offset) < Math.abs(closest.offsetMs-offset)) {
-          closest = {jpeg:frame.jpeg, offsetMs:frame.offset};
-        }
-      }
-    }
-    return closest;
-  }
-
   cachedPhoto(second:number,radius:number) {
     const visited = this.scannedPhotos.lookup(second,radius);
     if (visited !== undefined) return visited;
@@ -95,8 +137,7 @@ export class RecordingPreviews extends RecordingPreviewCache<Blob> {
     const path = url('/api/v1/cameras/' + this.camera + resource);
     const response = await fetch(path, { signal, priority: background ? 'low' : 'auto' });
     if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'image/jpeg') {
-      await response.body?.cancel();
-      throw new Error('Recording preview unavailable', { cause: response.status });
+      throw await responseError(response, 'MEDIA_UNAVAILABLE');
     }
     const jpeg = await response.blob();
     signal.throwIfAborted();
@@ -137,16 +178,20 @@ export class RecordingPreviews extends RecordingPreviewCache<Blob> {
     } finally { signal.removeEventListener('abort', release); release(); }
   }
 
-  scanFrame(clip:string, offset:number, current:boolean):Promise<ViewedFrame> {
+  scanFrame(clip:string, offset:number, startTime:number, current:boolean):Promise<ViewedFrame> {
     const viewed = this.viewedFrame(clip,offset);
     if (viewed) return Promise.resolve(viewed);
     if (current) {
       const warm = this.exact(clip,offset);
-      if (warm) return this.keepViewed(clip,offset,warm);
+      if (warm) return this.keepViewed(clip,offset,startTime,warm);
+      if (!this.viewed.has(clip)) {
+        const nearby = super.nearest(clip,offset);
+        if (nearby) void this.keepViewed(clip,nearby.offsetMs,startTime,nearby).catch(() => {});
+      }
     }
     return this.frames.request(clip+'/'+offset, current, async signal => {
       const frame = await retryBusy(signal,() => this.read(clip,offset,signal));
-      return this.keepViewed(clip,offset,frame);
+      return this.keepViewed(clip,offset,startTime,frame);
     });
   }
 
@@ -155,7 +200,7 @@ export class RecordingPreviews extends RecordingPreviewCache<Blob> {
     if (cached !== undefined) return Promise.resolve(cached);
     return this.lookups.request(second+'/'+radius, current, async signal => {
       const photo = await retryBusy(signal,() => this.nearestPhoto(second,radius,signal));
-      if (photo) void this.scanFrame('photo/'+photo.id,0,false).catch(() => {});
+      if (photo) void this.scanFrame('photo/'+photo.id,0,recordingTime(photo.capturedAt),false).catch(() => {});
       return photo;
     });
   }
@@ -205,7 +250,7 @@ export class RecordingPreviews extends RecordingPreviewCache<Blob> {
     this.photoMisses.clear();
     this.scannedPhotos.clear();
     for (const image of this.objectUrls.values()) URL.revokeObjectURL(image.src);
-    this.objectUrls.clear();this.viewed.clear();
+    this.objectUrls.clear();this.viewed.clear();this.byTime.length = 0;this.sweeps.length = 0;
     this.clear();
   }
 }

@@ -1,7 +1,8 @@
 <script lang="ts">
+  import RequestFeedback from '$lib/RequestFeedback.svelte';
   import { page } from '$app/state';
   import { onMount, tick } from 'svelte';
-  import { api, errorText, t } from '$lib/api.js';
+  import { api, errorFeedback, t, type Feedback } from '$lib/api.js';
   import { currentCameraId, cameraStatus, type Camera } from '$lib/models.js';
   import { useWorkspace } from '$lib/workspace.js';
   import SearchSelect from '$lib/SearchSelect.svelte';
@@ -28,7 +29,7 @@
   let cameras = $state<Camera[]>([]);
   let selected = $state('');
   let busy = $state(true);
-  let error = $state('');
+  let error = $state<Feedback>('');
   type Panel = { refresh: () => Promise<unknown>; working: () => boolean };
   let lights = $state<Panel>(), orientation = $state<Panel>(), detectionSettings = $state<Panel>(), recordingSettings = $state<Panel>();
   let firmware = $state<Panel>();
@@ -70,7 +71,7 @@
     } catch (err) {
       cameras = [];
       selected = '';
-      error = errorText(err);
+      error = errorFeedback(err);
     } finally {
       busy = false;
     }
@@ -86,8 +87,8 @@
     <button disabled={busy || panels.some(panel=>panel?.working())}
       onclick={() => refresh({ manual: true })}>{t('refresh-camera-settings')}</button>
   </div>
-  {#if refreshed}<p role="status">{t('settings-refreshed')}</p>{/if}
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if refreshed}<p role="status"><RequestFeedback value={{ status: 'confirmed', detail: t('settings-refreshed') }} /></p>{/if}
+  {#if error}<p class="error" role="alert"><RequestFeedback value={error} failed /></p>{/if}
   {#if cameras.length}
     <SearchSelect label={t('camera-noun')} bind:value={selected} options={cameras.map((item, index) => ({
       value: item.id,

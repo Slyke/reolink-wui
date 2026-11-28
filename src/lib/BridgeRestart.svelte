@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { t } from './api.js';
+  import RequestFeedback from './RequestFeedback.svelte';
+  import { t, type CallResult } from './api.js';
   import { dismissOnBackdrop } from './dialog.js';
   import type { BridgeSummary } from './models.js';
   import { useAdministration } from './workspace.js';
@@ -8,11 +9,12 @@
   const admin = useAdministration(), title = $props.id();
   let dialog:HTMLDialogElement;
   let target = $state<{id:string;label:string}>(), exitCode = $state<number|undefined>(0);
-  let reason = $state(''), message = $state(''), sending = $state(false);
+  let result = $state<CallResult>();
+  let reason = $state(''), sending = $state(false);
   const valid = $derived(exitCode !== undefined && Number.isInteger(exitCode) && exitCode >= 0 && exitCode <= 255);
   function show() {
     target = {id:bridge.id,label:bridge.label};
-    exitCode = 0; reason = ''; message = '';
+    exitCode = 0; reason = ''; result = undefined;
     dialog.showModal();
   }
   function close() { if (!sending) dialog.close(); }
@@ -21,9 +23,11 @@
     const {id,label} = target;
     sending = true;
     try {
-      const ok = await admin.mutate({suffix:'/bridges/'+id+'/restart',announce:false,
-        body:{confirmBridge:id,exitCode,...(reason.trim() ? {reason} : {})}});
-      if (ok) message = t('bridge-restart-accepted',{name:label,id});
+      await admin.mutate({suffix:'/bridges/'+id+'/restart',
+        body:{confirmBridge:id,exitCode,...(reason.trim() ? {reason} : {})},
+        onResult: value => {
+          result = value.status === 'confirmed' ? { ...value, detail:t('bridge-restart-accepted',{name:label,id}) } : value;
+        }});
     } finally { sending = false; dialog.close(); }
   }
 </script>
@@ -31,7 +35,7 @@
 <button type="button" aria-haspopup="dialog" disabled={!bridge.restart || admin.busy()}
   aria-describedby={!bridge.restart?title+'-availability':undefined} onclick={show}>{t('bridge-restart')}</button>
 {#if !bridge.restart}<small id={title+'-availability'} class="muted">{t('bridge-restart-unavailable')}</small>{/if}
-{#if message}<span role="status">{message}</span>{/if}
+{#if result}<span role="status"><RequestFeedback value={result} /></span>{/if}
 <dialog bind:this={dialog} use:dismissOnBackdrop={close} aria-labelledby={title}
   oncancel={event=>{if(sending)event.preventDefault();}}>
   {#if target}

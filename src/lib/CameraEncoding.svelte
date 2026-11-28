@@ -1,11 +1,12 @@
 <script lang="ts">
+  import RequestFeedback from './RequestFeedback.svelte';
   import SettingsDisclosure from './SettingsDisclosure.svelte';
-  import { api, errorText, operationId, outcomeText, t, type Outcome } from './api.js';
+  import { api, errorFeedback, operationId, outcomeFeedback, t, type Outcome, type Feedback } from './api.js';
   import type { CameraEncoding, EncoderValues, StreamId } from '../../shared/encoding.js';
 
   let {base,csrf,access}:{base:string;csrf:string;access:{read:boolean;write:boolean;available:boolean}}=$props();
   let data=$state<CameraEncoding>(), stream=$state<StreamId>('main'), draft=$state<EncoderValues>({});
-  let busy=$state(false), expanded=$state(false), error=$state(''), message=$state('');
+  let busy=$state(false), expanded=$state(false), error=$state<Feedback>(''), message=$state<Feedback>('');
   const profile=$derived(data?.profiles.find(p=>p.stream===stream));
   const tables=$derived((profile?.options??[]).filter(o=>o.width===draft.width && o.height===draft.height));
   const frameRates=$derived([...new Set(tables.flatMap(o=>o.fps))]);
@@ -60,16 +61,16 @@
     if (!expanded || !access.available || !access.read || busy) return;
     busy=true;error='';message='';
     try {accept(await api<CameraEncoding>({path:base+'/encoding'}));}
-    catch(err){error=errorText(err);} finally{busy=false;}
+    catch(err){error=errorFeedback(err);} finally{busy=false;}
   }
   async function save(){
     if(!writable || !profile || !Object.keys(delta).length)return;
     busy=true;error='';message='';
     try {
       const result=await api<Outcome>({path:base+'/encoding',method:'PUT',csrf,body:{operationId:operationId(),stream,settings:delta}});
-      if(result.outcome==='confirmed'){accept(result.data);message=outcomeText(result);}
-      else error=outcomeText(result);
-    } catch(err){error=errorText(err);} finally {busy=false;}
+      if(result.outcome==='confirmed'){accept(result.data);message=outcomeFeedback(result);}
+      else error=outcomeFeedback(result);
+    } catch(err){error=errorFeedback(err);} finally {busy=false;}
   }
 </script>
 <SettingsDisclosure title={t('encoding-title')} ontoggle={open=>{expanded=open;if(open)void refresh();}}>
@@ -111,7 +112,7 @@
       {/if}
       {#if access.write}<div class="row"><button class="primary" disabled={!writable || !Object.keys(delta).length || (profile.gopRange && (draft.gop===undefined || !Number.isInteger(draft.gop) || draft.gop<profile.gopRange[0] || draft.gop>profile.gopRange[1]))} onclick={save}>{t('encoding-save')}</button></div>{/if}
     {:else if data}<p class="muted">{t('encoding-unsupported')}</p>{/if}
-    {#if busy}<p role="status">{t('loading')}</p>{:else if message}<p role="status">{message}</p>{/if}
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    {#if busy}<p role="status">{t('loading')}</p>{:else if message}<p role="status"><RequestFeedback value={message} /></p>{/if}
+    {#if error}<p class="error" role="alert"><RequestFeedback value={error} failed /></p>{/if}
   {/if}
 </SettingsDisclosure>

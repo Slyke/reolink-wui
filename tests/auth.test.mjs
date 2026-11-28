@@ -172,6 +172,91 @@ for (const database of [undefined, ...(process.env.WUI_TEST_POSTGRES ? [{driver:
     assert.notEqual(recreated.json().user.id,id);
     assert.deepEqual((await incoming({path:'/cameras',headers:{...browserCookie(recreated),...trusted}})).json().cameras,[]);
   });
+  test('confirmed account roles preserve grants and require new sign-in on ' + (database?.driver ?? 'sqlite'), async t => {
+    const idp = await provider();
+    t.after(() => idp.close());
+    const { app, seed, signIn, incoming, runtime } = await launch({
+      auth: { mode: 'oidc+local', oidc: { issuer: idp.issuer, clientId: 'wui', clientSecret: secretOidc } }, database
+    });
+    t.after(() => app.close());
+    const adminId = await seed({ username: 'roles-admin', admin: true });
+    const admin = await signIn('roles-admin');
+    const signedIn = await externalFlow(incoming, idp);
+    const cookie = browserCookie(signedIn.response);
+    const session = (await incoming({ path: '/session', headers: cookie })).json();
+    const target = session.user.id;
+    const user = { ...cookie, 'x-csrf-token': session.csrf };
+    const endpoint = '/admin/accounts/' + target + '/role';
+    const change = (role, headers = admin, operationId = randomUUID(), account = target) => incoming({
+      method: 'PUT', path: '/admin/accounts/' + account + '/role', headers, payload: { operationId, role, confirmation: true }
+    });
+    const list = async () => (await incoming({ path: '/admin', headers: admin })).json().accounts;
+    assert.equal((await list()).find(account => account.id === target).role, 'user');
+    assert.equal((await list()).find(account => account.id === adminId).role, 'admin');
+    assert.equal((await change('admin', {})).statusCode, 401);
+    assert.equal((await change('admin', user)).statusCode, 403);
+    assert.equal((await change('admin', { cookie: admin.cookie })).statusCode, 403);
+    assert.equal((await change('user', admin, randomUUID(), adminId)).statusCode, 403);
+    for (const payload of [
+      { role: 'admin' }, { role: 'admin', confirmation: false }, { role: 'unsupported', confirmation: true }
+    ]) assert.equal((await incoming({
+      method: 'PUT', path: endpoint, headers: admin, payload: { operationId: randomUUID(), ...payload }
+    })).statusCode, 400);
+    const disabled = await seed({ username: 'roles-disabled' });
+    await runtime.sql.query('UPDATE accounts SET enabled=0 WHERE id=$1', disabled);
+    assert.equal((await change('admin', admin, randomUUID(), disabled)).json().outcome, 'rejected');
+    assert.equal((await change('admin', admin, randomUUID(), randomUUID())).json().outcome, 'rejected');
+
+    await runtime.sql.query('INSERT INTO bridges(id) VALUES ($1)', 'roles-bridge');
+    const camera = randomUUID();
+    await runtime.sql.query('INSERT INTO cameras(id,bridge_id,remote_id) VALUES ($1,$2,$3)', camera, 'roles-bridge', 'camera');
+    const grants = ['view', 'events', 'media.live', 'capture', 'recordings.view', 'ptz.read', 'ptz.write', 'alerts.read', 'alerts.write', 'audio.talk', 'storage.format'];
+    await runtime.sql.query('INSERT INTO grants(account_id,camera_id,permissions) VALUES ($1,$2,$3)', target, camera, JSON.stringify(grants));
+    const { camerasFor } = await import('../dist/server/db.js');
+    const access = async () => {
+      const [account] = await runtime.sql.query('SELECT * FROM accounts WHERE id=$1', target);
+      return camerasFor({ sql: runtime.sql, account, id: camera });
+    };
+    assert.deepEqual((await access())[0].permissions, grants);
+
+    assert.equal((await change('viewer')).json().outcome, 'confirmed');
+    assert.equal((await incoming({ path: '/session', headers: user })).json().user, undefined);
+    assert.deepEqual((await access())[0].permissions, ['view', 'events', 'media.live', 'capture', 'recordings.view', 'ptz.read', 'alerts.read']);
+    const viewerLogin = await externalFlow(incoming, idp);
+    const viewerCookie = browserCookie(viewerLogin.response);
+    const viewerSession = (await incoming({ path: '/session', headers: viewerCookie })).json();
+    assert.equal(viewerSession.user.admin, false);
+    const viewer = { ...viewerCookie, 'x-csrf-token': viewerSession.csrf };
+    assert.equal((await incoming({ path: '/admin', headers: viewer })).statusCode, 403);
+    assert.equal((await incoming({
+      method: 'POST', path: '/cameras/' + camera + '/ptz', headers: viewer,
+      payload: { operationId: randomUUID(), action: { op: 'stop' } }
+    })).statusCode, 403);
+
+    assert.equal((await change('user')).json().outcome, 'confirmed');
+    assert.deepEqual((await access())[0].permissions, grants);
+    assert.equal((await list()).find(account => account.id === target).role, 'user');
+    const operationId = randomUUID();
+    assert.equal((await change('admin', admin, operationId)).json().outcome, 'confirmed');
+    assert.equal((await list()).find(account => account.id === target).role, 'admin');
+    const login = await externalFlow(incoming, idp);
+    const elevatedCookie = browserCookie(login.response);
+    const elevated = (await incoming({ path: '/session', headers: elevatedCookie })).json();
+    assert.equal(elevated.user.admin, true);
+    assert.equal((await incoming({ path: '/admin', headers: elevatedCookie })).statusCode, 200);
+    assert.equal((await change('admin', admin, operationId)).json().outcome, 'confirmed');
+    assert.equal((await incoming({ path: '/admin', headers: elevatedCookie })).statusCode, 200);
+    assert.equal((await runtime.sql.query('SELECT * FROM audit WHERE operation=$1', operationId)).length, 1);
+    assert.equal((await runtime.sql.query('SELECT * FROM identities WHERE account_id=$1', target)).length, 1);
+    assert.equal((await runtime.sql.query('SELECT permissions FROM grants WHERE account_id=$1', target))[0].permissions, JSON.stringify(grants));
+
+    const elevatedHeaders = { ...elevatedCookie, 'x-csrf-token': elevated.csrf };
+    const simultaneous = await Promise.all([
+      change('user'), change('user', elevatedHeaders, randomUUID(), adminId)
+    ]);
+    assert.equal(simultaneous.filter(response => response.json().outcome === 'confirmed').length, 1);
+    assert.equal((await runtime.sql.query('SELECT id FROM accounts WHERE admin=1 AND enabled=1')).length, 1);
+  });
 }
 
 test('OAuth group arrays gate registration, existing sessions and protected reads',async t=>{

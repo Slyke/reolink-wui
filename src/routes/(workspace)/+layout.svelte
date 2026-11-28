@@ -1,8 +1,9 @@
 <script lang="ts">
+  import RequestFeedback from '$lib/RequestFeedback.svelte';
   import { afterNavigate, goto } from '$app/navigation';
   import { page } from '$app/state';
   import { onDestroy, onMount, setContext } from 'svelte';
-  import { api, errorText, t } from '$lib/api.js';
+  import { api, errorFeedback, t, type Feedback } from '$lib/api.js';
   import { dismissOnBackdrop } from '$lib/dialog.js';
   import type { SessionView } from '$lib/models.js';
   import { useAppearance, workspaceKey, type SignedIn, type WorkspaceContext } from '$lib/workspace.js';
@@ -11,7 +12,7 @@
   const appearance = useAppearance();
   const lastFrames=new Map<string,Blob>();
   let session = $state<SignedIn>();
-  let error = $state('');
+  let error = $state<Feedback>('');
   let busy = $state(false);
   let drawer = $state<HTMLDialogElement>();
   let menuOpen = $state(false);
@@ -41,7 +42,7 @@
       lastFrames.clear();
       session = undefined;
       appearance.setAccount({});
-      error = errorText(err);
+      error = errorFeedback(err);
     }
   };
 
@@ -53,7 +54,7 @@
       session = undefined;
       await goto('/');
     } catch (err) {
-      error = errorText(err);
+      error = errorFeedback(err);
     } finally {
       busy = false;
     }
@@ -121,7 +122,7 @@
 {/if}
 
 <main class="shell stack">
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if error}<p class="error" role="alert"><RequestFeedback value={error} failed /></p>{/if}
   {#if session}
     {@render children()}
   {:else if !error}

@@ -1,16 +1,17 @@
 <script lang="ts">
+  import RequestFeedback from './RequestFeedback.svelte';
   import { untrack } from 'svelte';
   import type { CameraNetwork, NetworkInterface, RtspSettings } from '../../shared/network.js';
   import { validWifiName, validWifiPassword } from '../../shared/network.js';
-  import { api, errorText, operationId, outcomeText, t, type Outcome } from './api.js';
+  import { api, errorFeedback, operationId, outcomeFeedback, t, type Outcome, type Feedback } from './api.js';
   import SettingsDisclosure from './SettingsDisclosure.svelte';
 
   let {base, csrf, access}: {base: string; csrf: string; access: {read: boolean; write: boolean; available: boolean; rtsp?: boolean}} = $props();
   const listId = $props.id();
-  let network = $state<CameraNetwork>(), busy = $state(false), error = $state(''), message = $state('');
+  let network = $state<CameraNetwork>(), busy = $state(false), error = $state<Feedback>(''), message = $state<Feedback>('');
   let ssid = $state(''), password = $state(''), openNetwork = $state(false);
   let rtsp = $state<RtspSettings>(), choice = $state<boolean | undefined>();
-  let rtspBusy = $state(false), rtspError = $state(''), rtspMessage = $state('');
+  let rtspBusy = $state(false), rtspError = $state<Feedback>(''), rtspMessage = $state<Feedback>('');
   const canEdit = $derived(access.available && access.write && (!access.read || network?.wifi?.configurable === true));
   const valid = $derived(validWifiName(ssid) && validWifiPassword(password,openNetwork));
 
@@ -32,7 +33,7 @@
     try {
       const next = await api<CameraNetwork>({path:base+'/network'});
       if (canRead) { network = next; ssid = next.wifi?.ssid ?? ''; }
-    } catch (err) { network = undefined; error = errorText(err); }
+    } catch (err) { network = undefined; error = errorFeedback(err); }
     finally { busy = false; }
   }
   async function readRtsp() {
@@ -41,7 +42,7 @@
     try {
       const next = await api<RtspSettings>({path:base+'/network/rtsp'});
       if (canReadRtsp) { rtsp = next; choice = next.supported ? next.enabled : undefined; }
-    } catch (err) { rtsp = undefined; choice = undefined; rtspError = errorText(err); }
+    } catch (err) { rtsp = undefined; choice = undefined; rtspError = errorFeedback(err); }
     finally { rtspBusy = false; }
   }
   export async function refresh() {
@@ -54,12 +55,12 @@
       const value = await api<Outcome>({path:base+'/network/rtsp',method:'PUT',csrf,body:{operationId:operationId(),enabled:choice}});
       if (value.outcome === 'confirmed') {
         rtsp = {supported:true,enabled:value.data.enabled,port:value.data.port};
-        rtspMessage = t('network-rtsp-saved');
+        rtspMessage = outcomeFeedback(value, t('network-rtsp-saved'));
       } else {
-        rtspError = outcomeText(value);
+        rtspError = outcomeFeedback(value);
         if (value.outcome === 'unknown') {rtsp=undefined;choice=undefined;}
       }
-    } catch (err) {rtspError=errorText(err);rtsp=undefined;choice=undefined;}
+    } catch (err) {rtspError=errorFeedback(err);rtsp=undefined;choice=undefined;}
     finally {rtspBusy=false;}
   }
   async function switchWifi(enabled:boolean) {
@@ -67,10 +68,10 @@
     busy=true;error='';message='';
     try {
       const result=await api<Outcome>({path:base+'/network/wifi',method:'PUT',csrf,body:{operationId:operationId(),enabled,confirmation:true}});
-      if(result.outcome==='confirmed') message=outcomeText(result); else error=outcomeText(result);
+      if(result.outcome==='confirmed') message=outcomeFeedback(result); else error=outcomeFeedback(result);
       const fresh=await api<CameraNetwork>({path:base+'/network'});
       network=fresh;
-    } catch(err){error=errorText(err);}
+    } catch(err){error=errorFeedback(err);}
     finally{busy=false;}
   }
   export function working() { return busy || rtspBusy; }
@@ -79,10 +80,11 @@
     busy=true; error=''; message='';
     try {
       const result=await api<Outcome>({path:base+'/network',method:'PUT',csrf,body:{operationId:operationId(),ssid,password,open:openNetwork,confirmation:true}});
-      message = result.outcome === 'confirmed' ? t('network-saved') : result.outcome === 'unverified' ? t(result.data?.ssidVerified ? 'network-ssid-saved' : 'network-unverified') : '';
-      if (!message) error = outcomeText(result);
+      if (result.outcome === 'confirmed') message = outcomeFeedback(result, t('network-saved'));
+      else if (result.outcome === 'unverified') message = outcomeFeedback(result, t(result.data?.ssidVerified ? 'network-ssid-saved' : 'network-unverified'));
+      else error = outcomeFeedback(result);
       if ((result.outcome === 'confirmed' || result.data?.ssidVerified) && network?.wifi) network = {...network, wifi: {...network.wifi, ssid}};
-    } catch (err) { error=errorText(err); }
+    } catch (err) { error=errorFeedback(err); }
     finally {password='';busy=false;}
   }
 </script>
@@ -121,8 +123,8 @@
             <button class="primary" disabled={busy || rtspBusy || choice === undefined || (rtsp?.supported && choice === rtsp.enabled)}>{t('network-rtsp-save')}</button>
           </form>
         {:else if rtsp?.supported}<p>{t('network-rtsp-service')} · {t(rtsp.enabled ? 'on' : 'off')}</p>{/if}
-        {#if rtspError}<p class="error" role="alert">{rtspError}</p>{/if}
-        {#if rtspMessage}<p role="status">{rtspMessage}</p>{/if}
+        {#if rtspError}<p class="error" role="alert"><RequestFeedback value={rtspError} failed /></p>{/if}
+        {#if rtspMessage}<p role="status"><RequestFeedback value={rtspMessage} /></p>{/if}
       </fieldset>
     {/if}
     {#if network?.link?.address && !network.interfaces?.wifi?.active && !network.interfaces?.ethernet?.active}
@@ -172,8 +174,8 @@
       {/if}
       </SettingsDisclosure>
     {/if}
-    {#if message}<p role="status">{message}</p>{/if}
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    {#if message}<p role="status"><RequestFeedback value={message} /></p>{/if}
+    {#if error}<p class="error" role="alert"><RequestFeedback value={error} failed /></p>{/if}
     {#if access.read}<div class="row"><button disabled={busy || rtspBusy} onclick={refresh}>{t('network-reload')}</button></div>{/if}
     {#if busy}<p role="status">{t('loading')}</p>{/if}
   {/if}

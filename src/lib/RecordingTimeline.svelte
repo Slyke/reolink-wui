@@ -1,11 +1,11 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { t } from './api.js';
+  import RequestFeedback from './RequestFeedback.svelte';
+  import { errorFeedback, t, type CallResult } from './api.js';
   import { timelineIndex, timelinePreview, type TimelineCapture } from '../../shared/recording-timeline.js';
   import { formatLocalTimestamp } from './dates.js';
   import type { TimelinePhoto } from '../../shared/recordings.js';
   import InfoTip from './InfoTip.svelte';
-  import RecordingPreview from './RecordingPreview.svelte';
   import type { RecordingPreviews } from './recording-previews.js';
   import { recordingTime, type RecordingGroup } from '../../shared/recording-groups.js';
 
@@ -55,14 +55,14 @@
     return Math.min(86_399,Math.ceil(Math.abs(nearby.time-raw)/1000));
   }
   const radius = $derived(hover ? photoRadius(hover.raw,known,hover.explicit) : -1);
-  let resolved = $state<{second:number;radius:number;photo:TimelinePhoto|null}>();
+  let resolved = $state<{second:number;radius:number;photo:TimelinePhoto|null; error?:CallResult}>();
   $effect(() => {
     const at = second, distance = radius, cache = previews;
     if (at < 0 || distance < 0 || cache.cachedPhoto(at,distance)!==undefined) return;
     let showing = true;
     void cache.scanPhoto(at,distance,true).then(photo => {
       if (showing) resolved = {second:at,radius:distance,photo};
-    }).catch(() => { if (showing) resolved = {second:at,radius:distance,photo:null}; });
+    }).catch(error => { if (showing) resolved = {second:at,radius:distance,photo:null,error:errorFeedback(error)}; });
     return () => { showing = false; };
   });
   const resolution = $derived.by(()=>{
@@ -76,6 +76,23 @@
   }
   const capture = $derived(hover ? closestCapture(hover.raw,known,resolution?.photo) : undefined);
   const selectedVideo = $derived(capture && 'item' in capture ? capture : undefined);
+  const target = $derived(capture && timelinePreview(capture));
+  const previewKey = $derived(target && (target.photo ? 'photo/'+target.recording : target.recording));
+  const previewable = $derived(target && (target.photo || available));
+  const previewTime = $derived(capture?.time ?? hover?.raw);
+  const frame = $derived(previewTime !== undefined && (!target || previewable)
+    ? previews.timelineFrame(previewKey,target?.offsetMs ?? 0,previewTime) : undefined);
+  let frameError = $state<CallResult>();
+  $effect(() => {
+    const key = previewKey, at = capture?.time, offset = target?.offsetMs ?? 0;
+    frameError = undefined;
+    if (!key || at === undefined || !previewable) return;
+    let current = true;
+    void previews.scanFrame(key,offset,at-offset,true).catch(error => {
+      if (current) frameError = errorFeedback(error);
+    });
+    return () => { current = false; };
+  });
   $effect(() => {
     const id = selectedVideo?.item.id;
     untrack(() => { if (highlighted !== id) onhover(id); });
@@ -92,10 +109,10 @@
     if (!capture) return;
     const target = timelinePreview(capture);
     if (target.photo || available) {
-      void previews.scanFrame(target.photo ? 'photo/'+target.recording : target.recording,target.offsetMs,current).catch(() => {});
+      void previews.scanFrame(target.photo ? 'photo/'+target.recording : target.recording,target.offsetMs,capture.time-target.offsetMs,current).catch(() => {});
     }
   }
-  let previousTime:number|undefined;
+  let previousX:number|undefined;
   const point = (raw: number, item?: RecordingGroup) => {
     const bounds = rail.getBoundingClientRect();
     if (!bounds.width || !hasMedia) return;
@@ -104,7 +121,7 @@
     hover = { raw, explicit:item, cursor, percent:Math.max(half,Math.min(100-half,cursor)) };
     scan(raw,true,item);
   };
-  const clear = () => { previousTime = undefined; pinned = false; hover = undefined; onhover(); };
+  const clear = () => { previousX = undefined; pinned = false; hover = undefined; onhover(); };
   const leave = () => { if (!pinned) clear(); };
   const scrub = (event: PointerEvent) => {
     const bounds = rail.getBoundingClientRect();
@@ -112,19 +129,24 @@
     const timeAt = (x:number) => Math.min(rangeEnd-1,rangeStart + Math.max(0,Math.min(1,(x-bounds.left)/bounds.width))*span);
     const raw = timeAt(event.clientX);
     point(raw);
-    const trace = (next:number) => {
-      if (previousTime !== undefined && previousTime !== next) {
-        for (const time of index.crossed(previousTime,next,rangeStart,span/bounds.width)) scan(time,false);
+    const trace = (x:number) => {
+      const next = timeAt(x);
+      // The fitted time range can change when the day's photos finish loading.
+      if (previousX !== undefined && previousX !== x) {
+        const from = timeAt(previousX);
+        const a = index.closest(from)?.time ?? from, b = index.closest(next)?.time ?? next;
+        previews.rememberSweep(Math.min(from,next,a,b),Math.max(from,next,a,b));
+        for (const time of index.crossed(from,next,rangeStart,span/bounds.width)) scan(time,false);
       }
-      if (next !== raw && previousTime !== next) scan(next,false);
-      previousTime = next;
+      if (next !== raw && previousX !== x) scan(next,false);
+      previousX = x;
     };
-    for (const sample of event.getCoalescedEvents?.() ?? []) trace(timeAt(sample.clientX));
-    trace(raw);
+    for (const sample of event.getCoalescedEvents?.() ?? []) trace(sample.clientX);
+    trace(event.clientX);
   };
   const begin = (event: PointerEvent) => {
     if (event.pointerType === 'mouse' || !event.isPrimary || (event.target as Element).closest('.timeline-hover')) return;
-    previousTime = undefined;
+    previousX = undefined;
     pinned = true;
     touchPointer = event.pointerId;
     rail.setPointerCapture(event.pointerId);
@@ -134,7 +156,7 @@
     if (touchPointer !== event.pointerId) return;
     if (event.type === 'pointerup') scrub(event);
     touchPointer = undefined;
-    previousTime = undefined;
+    previousX = undefined;
     if (rail.hasPointerCapture(event.pointerId)) rail.releasePointerCapture(event.pointerId);
   };
   const jump = () => {
@@ -186,12 +208,17 @@
       {#if pinned}<span class="timeline-cursor" style:left={hover.cursor + '%'} aria-hidden="true"></span>{/if}
       <div class="timeline-hover stack" class:pinned style:left={hover.percent + '%'} role={pinned ? 'group' : 'tooltip'}
         aria-label={pinned ? t('recording-timeline') : undefined}>
-        {#if capture}
-          {@const target = timelinePreview(capture)}
-          <RecordingPreview {previews} {...target} available={target.photo || available} eager />
-        {:else}
-          <div class="recording-preview"><span class="muted">{t(resolution ? 'recording-preview-failed' : 'loading')}</span></div>
-        {/if}
+        <div class="recording-preview">
+          {#if frame}
+            <img src={frame.src} alt="" />
+            {#if previewTime !== frame.time}
+              <small class="preview-earlier">{t('timeline-preview-from',{time:new Date(frame.time).toISOString().slice(11,19)})}</small>
+            {/if}
+          {:else if !(frameError || resolution?.error)}
+            <span class="muted">{t((target ? previewable : !resolution) ? 'loading' : 'recording-preview-failed')}</span>
+          {/if}
+        </div>
+        {#if frameError || resolution?.error}<RequestFeedback value={frameError ?? resolution?.error} context={t('recording-preview-failed')} />{/if}
         <div class="row between"><time>{new Date(capture?.time ?? hover.raw).toISOString().slice(11,19)}</time>
           {#if capture && 'photo' in capture}<small class="muted">{t('timeline-photo')}</small>{/if}
           {#if pinned && selectedVideo && playable}<button type="button" onclick={jump}>{t('jump-recording')}</button>{/if}

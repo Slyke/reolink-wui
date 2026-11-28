@@ -1,7 +1,8 @@
 <script lang="ts">
+  import RequestFeedback from './RequestFeedback.svelte';
   import { onDestroy } from 'svelte';
   import { maskFrame } from './mask-frame.js';
-  import { api, errorText, operationId, outcomeText, t, type Outcome } from './api.js';
+  import { api, errorFeedback, operationId, outcomeFeedback, t, type Outcome, type Feedback } from './api.js';
   import { dismissOnBackdrop } from './dialog.js';
   import { useWorkspace } from './workspace.js';
   import type { Camera } from './models.js';
@@ -12,7 +13,7 @@
   const workspace=useWorkspace(),title=$props.id();
   let dialog:HTMLDialogElement;
   let stage=$state<HTMLButtonElement>(null!);
-  let open=$state(false),busy=$state(false),loading=$state(false),src=$state(''),error=$state(''),imageError=$state(''),status=$state('');
+  let open=$state(false),busy=$state(false),loading=$state(false),src=$state(''),error=$state<Feedback>(''),imageError=$state<Feedback>(''),status=$state<Feedback>('');
   let drafts=$state<MaskArea[]>([]), selected=$state<number>(),enabled=$state(false),revision=$state(''),limit=$state(0);
   let original:MaskArea[]=[], initialEnabled=false,controller:AbortController|undefined;
   let start=$state<{id:number;x:number;y:number}>(), drawing=$state<MaskArea>();
@@ -29,7 +30,7 @@
     try{
       const image=await maskFrame({base,camera,cache:workspace.lastFrames,fresh:refresh,signal:request.signal});
       if(!request.signal.aborted)src=URL.createObjectURL(image);
-    }catch(err){if(!request.signal.aborted){imageError=errorText(err);if(cached)src=URL.createObjectURL(cached);}}
+    }catch(err){if(!request.signal.aborted){imageError=errorFeedback(err);if(cached)src=URL.createObjectURL(cached);}}
     finally{if(controller===request)loading=false;}
   }
   function reset(v:OptionView){
@@ -81,7 +82,7 @@
   async function reload(){
     busy=true;error='';status='';
     try{const updated=await api<OptionView>({path:base+'/options/privacy'});if(!updated.privacyMasks){error=t('device-options-empty');return;}reset(updated);onupdate(updated);}
-    catch(err){error=errorText(err);}finally{busy=false;}
+    catch(err){error=errorFeedback(err);}finally{busy=false;}
   }
   async function save(){
     if(!dirty || busy || !online)return;
@@ -90,9 +91,9 @@
       const result=await api<Outcome>({path:base+'/options/privacy',method:'PUT',csrf,body:{operationId:operationId(),fields:{maskAreas:drafts,expectedRevision:revision,maskEnabled:enabled}}});
       if(result.outcome==='confirmed'){
         const updated:OptionView=result.data??await api({path:base+'/options/privacy'});
-        reset(updated);onupdate(updated);status=outcomeText(result);
-      }else error=outcomeText(result);
-    }catch(err){error=errorText(err);}finally{busy=false;}
+        reset(updated);onupdate(updated);status=outcomeFeedback(result);
+      }else error=outcomeFeedback(result);
+    }catch(err){error=errorFeedback(err);}finally{busy=false;}
   }
 </script>
 <div class="row"><button type="button" aria-haspopup="dialog" disabled={!online} onclick={show}>{t('mask-edit')}</button></div>
@@ -112,7 +113,7 @@
           </svg>
         </button></div>
       {:else if loading}<p role="status">{t('loading')}</p>{/if}
-      {#if imageError}<p class="muted" role="status">{imageError}</p>{/if}
+      {#if imageError}<p class="muted" role="status"><RequestFeedback value={imageError} failed /></p>{/if}
       <div class="row">
         <button type="button" disabled={busy || drafts.length>=limit} onclick={addCentered}>{t('mask-add')}</button>
         {#if drafts.length}
@@ -129,8 +130,8 @@
       <label class="check"><input type="checkbox" bind:checked={enabled} disabled={busy || !drafts.length}/>{t('device-field-maskEnabled')}</label>
       <div class="row"><button class="primary" type="button" onclick={save} disabled={!dirty || busy || !online}>{t('mask-save')}</button>
         <button type="button" onclick={reload} disabled={busy}>{t('mask-reload')}</button></div>
-      {#if error}<p class="error" role="alert">{error}</p>{/if}
-      {#if status}<p role="status">{status}</p>{/if}
+      {#if error}<p class="error" role="alert"><RequestFeedback value={error} failed /></p>{/if}
+      {#if status}<p role="status"><RequestFeedback value={status} /></p>{/if}
     </div>
   {/if}
 </dialog>

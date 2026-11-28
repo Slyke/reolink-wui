@@ -1,9 +1,10 @@
 <script lang="ts">
+  import RequestFeedback from '$lib/RequestFeedback.svelte';
   import { onMount, untrack } from 'svelte';
   import { page } from '$app/state';
   import { goto, replaceState } from '$app/navigation';
   import StorageCards from '$lib/StorageCards.svelte';
-  import { api, errorText, t, url } from '$lib/api.js';
+  import { api, errorFeedback, t, url, type Feedback } from '$lib/api.js';
   import { formatLocalTimestamp } from '$lib/dates.js';
   import { currentCameraId, savedCameraPreference, type Camera } from '$lib/models.js';
   import RecordingHotspots from '$lib/RecordingHotspots.svelte';
@@ -34,7 +35,7 @@
   const defaultStreams = ['sub', 'main'] as const;
   let listing = $state<{ date: string; recordings: RecordingGroup[]; truncated: boolean; partial: boolean }>();
   let gallery = $state<{date:string;photos:TimelinePhoto[];undatedCount:number}>();
-  let photoError = $state(''), photosLoading = $state(false);
+  let photoError = $state<Feedback>(''), photosLoading = $state(false);
   let date = $state('');
   const listedDate = $derived(listing?.date ?? gallery?.date ?? '');
   const undatedCount = $derived(gallery?.date === listedDate ? gallery.undatedCount : 0);
@@ -59,9 +60,9 @@
   let initial = $state(true);
   let loading = $state(false);
   let reading = $state(false);
-  let cameraError = $state('');
-  let storageError = $state('');
-  let searchError = $state('');
+  let cameraError = $state<Feedback>('');
+  let storageError = $state<Feedback>('');
+  let searchError = $state<Feedback>('');
   let layout = $state<'grid' | 'table'>('grid');
   let pageNumber = $state(0);
   let pageSize = $state('12');
@@ -194,7 +195,7 @@
     if (photosLoading) {
       void api<{date:string;photos:TimelinePhoto[];undatedCount:number}>({path:'/api/v1/cameras/'+id+'/time-lapse/photos?date='+searchDate,signal:combined})
         .then(result => { if (!combined.aborted && result.date === searchDate) gallery = result; })
-        .catch(err => { if (!combined.aborted) photoError = errorText(err); })
+        .catch(err => { if (!combined.aborted) photoError = errorFeedback(err); })
         .finally(() => { if (!combined.aborted && listController === current) photosLoading = false; });
     }
     loading = Boolean(camera?.capabilities.recordings);
@@ -205,7 +206,7 @@
       const next = await loadListing(combined,searchDate);
       if (!combined.aborted) listing = next;
     } catch (err) {
-      if (!combined.aborted) { listing = undefined; searchError = errorText(err); }
+      if (!combined.aborted) { listing = undefined; searchError = errorFeedback(err); }
     } finally {
       if (listController === current) loading = false;
     }
@@ -220,9 +221,17 @@
     if (!date) date = formatLocalTimestamp(Date.now()).slice(0, 10);
     const searchedDate = date;
     const searchedStreams = new Set(storage?.streams ?? defaultStreams);
-    void search({ signal: current.signal });
-    const startedSearch = listController;
-    if (!camera?.capabilities.recordings) { reading = false; return; }
+    const priorSearch = listController;
+    let startedSearch:AbortController|undefined;
+    const startSearch = () => {
+      if (current.signal.aborted || date !== searchedDate || listController !== priorSearch) return;
+      void search({ signal: current.signal });
+      startedSearch = listController;
+    };
+    if (!camera?.capabilities.recordings) { startSearch(); reading = false; return; }
+    // A large SD gallery can occupy the Lumus camera connection. A slow status
+    // read still leaves the recording and photo searches usable after one second.
+    const fallback = setTimeout(startSearch,1000);
     try {
       const started = Date.now();
       const next = await api<StorageInfo>({ path: '/api/v1/cameras/' + selected + '/storage?format=false', signal: current.signal });
@@ -230,9 +239,10 @@
       clockSample = {started,received:Date.now()};
       storage = next;
       // Only refine the automatic search. A newer selection or manual search takes precedence.
-      if (listController === startedSearch && date === searchedDate) {
+      if (listController === (startedSearch ?? priorSearch) && date === searchedDate) {
         const nextDate = !userSelectedDate && next.cameraTime ? next.cameraTime.slice(0, 10) : date;
-        if (nextDate !== date || next.streams.length !== searchedStreams.size || next.streams.some(stream => !searchedStreams.has(stream))) {
+        const streamsChanged = next.streams.length !== searchedStreams.size || next.streams.some(stream => !searchedStreams.has(stream));
+        if (nextDate !== date || (startedSearch && streamsChanged)) {
           date = nextDate;
           void search({ signal: current.signal });
         }
@@ -240,10 +250,14 @@
     } catch (err) {
       if (!current.signal.aborted) {
         storage = undefined;
-        storageError = errorText(err);
+        storageError = errorFeedback(err);
       }
     } finally {
-      if (controller === current) reading = false;
+      clearTimeout(fallback);
+      if (controller === current) {
+        reading = false;
+        startSearch();
+      }
     }
   };
   let loadedCamera: string | undefined, loadedSupport: string | undefined;
@@ -294,7 +308,7 @@
         cameras = result.cameras;
         cameraError = '';
       } catch (err) {
-        if (!request.signal.aborted && current === sequence) cameraError = errorText(err);
+        if (!request.signal.aborted && current === sequence) cameraError = errorFeedback(err);
       } finally { if (!request.signal.aborted && current === sequence) initial = false; }
     };
     void listCameras();
@@ -332,7 +346,7 @@
     <p class="muted">{t('no-cameras')}</p>
   {/if}
   {#if camera && !canBrowse}<p class="muted">{t('recordings-unavailable')}</p>{/if}
-  {#if cameraError}<p role="alert" class="error">{cameraError}</p>{/if}
+  {#if cameraError}<p role="alert" class="error"><RequestFeedback value={cameraError} failed /></p>{/if}
   {#if linkedClip && !initial && !cameraError && (!camera || !linkedDate || (!loading && listing && listing.date === linkedDate && !recording))}
     <p role="status" class="notice">{t('recording-link-unavailable')}</p>
     <div class="row"><button onclick={closePlayer}>{t('recordings-back')}</button></div>
@@ -347,7 +361,7 @@
         <a href={'/settings/cameras?camera=' + encodeURIComponent(camera.id) + '#sd-card-settings'}>{t('storage-settings')}</a>
       {/if}
     </div>
-    {#if storageError}<p role="alert" class="error">{storageError}</p>{/if}
+    {#if storageError}<p role="alert" class="error"><RequestFeedback value={storageError} failed /></p>{/if}
     {#if storage}
       <StorageCards cards={storage.cards}/>
     {:else if reading}
@@ -377,10 +391,10 @@
           photos={camera.capabilities.timeLapsePhotoExport} videos={camera.capabilities.recordingExport && playbackAvailable} />
       {/key}
     {/if}
-    {#if searchError}<p role="alert" class="error">{searchError}</p>{/if}
+    {#if searchError}<p role="alert" class="error"><RequestFeedback value={searchError} failed /></p>{/if}
     {#if listing?.partial && !loading}<p class="notice">{t('recording-search-partial')}</p>{/if}
     {#if !playbackAvailable && timelineVideos.length}<p class="notice">{t('recording-workspace-unavailable')}</p>{/if}
-    {#if photoError}<p role="alert" class="error">{t('timeline-photos-failed')} {photoError}</p>{/if}
+    {#if photoError}<p role="alert" class="error"><RequestFeedback value={photoError} context={t('timeline-photos-failed')} failed /></p>{/if}
     {#if listedDate}
       {#key selected + '/' + listedDate}
         <RecordingTimeline {previews} clock={storage?.cameraTime && clockSample ? {cameraTime:storage.cameraTime,sampledAt:(clockSample.started+clockSample.received)/2} : undefined}
@@ -420,11 +434,11 @@
         <div class="recording-grid">
           {#each visible as item (item.id)}
             <article class="recording-card stack" data-recording={item.id} data-highlighted={highlighted === item.id}>
-              <button class="recording-poster" disabled={!playbackAvailable}
-                aria-label={t('recording-play-at', { time: item.start.replace('T',' ') })} onclick={() => select(item)}>
+              <div class="recording-poster-wrap">
                 <RecordingPreview {previews} recording={item.id} available={Boolean(camera.capabilities.recordingPreview)} />
-                <span class="recording-play-overlay" aria-hidden="true">▶</span>
-              </button>
+                <button class="recording-poster" disabled={!playbackAvailable}
+                  aria-label={t('recording-play-at', { time: item.start.replace('T',' ') })} onclick={() => select(item)}><span class="recording-play-overlay" aria-hidden="true">▶</span></button>
+              </div>
               <time class="recording-time" datetime={item.start}><span class="muted">{item.start.slice(0,10)}</span><strong>{item.start.slice(11)}</strong></time>
               <p class="recording-kind">{recordingKinds({ value: item.kind })}</p>
               <div class="row between"><span class="muted">{recordingDuration({ recording: item })} · {recordingSize({ value: item.sizeBytes })}</span>
@@ -440,10 +454,11 @@
             <tbody>
               {#each visible as item (item.id)}
                 <tr data-recording={item.id} data-highlighted={highlighted === item.id}>
-                  <td><button class="recording-poster recording-poster-small" disabled={!playbackAvailable}
-                    aria-label={t('recording-play-at', { time: item.start.replace('T',' ') })} onclick={() => select(item)}>
+                  <td><div class="recording-poster-wrap recording-poster-small">
                     <RecordingPreview {previews} recording={item.id} available={Boolean(camera.capabilities.recordingPreview)} />
-                  </button></td>
+                    <button class="recording-poster" disabled={!playbackAvailable}
+                      aria-label={t('recording-play-at', { time: item.start.replace('T',' ') })} onclick={() => select(item)}></button>
+                  </div></td>
                   <td><time class="recording-time" datetime={item.start}><span class="muted">{item.start.slice(0,10)}</span><strong>{item.start.slice(11)}</strong></time></td>
                   <td><time class="recording-time" datetime={item.end}><span class="muted">{item.end.slice(0,10)}</span><strong>{item.end.slice(11)}</strong></time></td>
                   <td>{recordingDuration({ recording: item })}</td><td class="recording-kind">{recordingKinds({ value: item.kind })}</td><td>{recordingSize({ value: item.sizeBytes })}</td>

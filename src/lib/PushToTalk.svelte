@@ -1,6 +1,7 @@
 <script lang="ts">
+  import RequestFeedback from './RequestFeedback.svelte';
   import { onMount } from 'svelte';
-  import { api, errorText, operationId, t } from './api.js';
+  import { api, errorFeedback, operationId, t, type Feedback } from './api.js';
   import type { TalkCapability, TalkFormat } from '../../shared/talk.js';
   import { inputDecibels, microphoneWav, TalkMicrophone } from './microphone.js';
 
@@ -9,10 +10,10 @@
   const preference = 'reolink-wui-talk-microphone';
   const testSeconds = 5;
   let format = $state<TalkFormat>();
-  let lookupError = $state(''), notice = $state(''), settingsOpen = $state(false);
+  let lookupError = $state<Feedback>(''), notice = $state<Feedback>(''), settingsOpen = $state(false);
   let phase = $state<'idle' | 'startingTalk' | 'talking' | 'startingTest' | 'testing'>('idle');
   let inputs = $state<MediaDeviceInfo[]>([]), selected = $state(''), activeLabel = $state('');
-  let listError = $state(''), db = $state(-60), sampleUrl = $state('');
+  let listError = $state<Feedback>(''), db = $state(-60), sampleUrl = $state('');
   let testing = $derived(phase === 'startingTest' || phase === 'testing');
   let lookup: AbortController | undefined;
   let enumeration = 0, mounted = false;
@@ -33,7 +34,7 @@
     try {
       const result = await api<TalkCapability>({ path: base + '/talk', signal: request.signal });
       if (!request.signal.aborted) format = result.available ? result : undefined;
-    } catch (e) { if (!request.signal.aborted) lookupError = errorText(e); }
+    } catch (e) { if (!request.signal.aborted) lookupError = errorFeedback(e); }
   }
 
   async function listInputs() {
@@ -71,7 +72,7 @@
 
   function relinquish(call: Call) {
     return api({ path: call.path, csrf: call.csrf, method: 'DELETE', keepalive: true }).catch(e => {
-      if (!session && mounted) notice = errorText(e);
+      if (!session && mounted) notice = errorFeedback(e);
     });
   }
 
@@ -104,7 +105,7 @@
           body: { sequence: call.sequence++, pcm: btoa(String.fromCharCode(...pcm)) },
           signal: AbortSignal.any([call.abort.signal, AbortSignal.timeout(4000)]) });
       }
-    } catch (e) { if (session === call) { release(); notice = errorText(e); } }
+    } catch (e) { if (session === call) { release(); notice = errorFeedback(e); } }
     finally { call.sending = false; }
   }
 
@@ -118,7 +119,7 @@
   }
 
   function microphoneError(e: unknown) {
-    if (!(e instanceof DOMException)) return errorText(e);
+    if (!(e instanceof DOMException)) return errorFeedback(e);
     if (e.name === 'NotAllowedError') return t('talk-microphone-denied');
     if (e.name === 'NotFoundError' || e.name === 'OverconstrainedError') return t('talk-input-missing');
     return t('talk-microphone-failed');
@@ -198,7 +199,7 @@
       onkeydown={e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); if (!e.repeat && !key && pointer === undefined) { key = e.key; void begin('talk'); } } }}
       onkeyup={e => { if (key === e.key) { e.preventDefault(); release(); } }} onblur={() => { if (key) release(); }}
       oncontextmenu={e => e.preventDefault()}>{t('talk-hold')}</button>
-    <span class="talk-feedback" role="status">{phase === 'talking' ? t('talk-live') : phase === 'startingTalk' || phase === 'startingTest' ? t('talk-request') : notice}</span>
+    <span class="talk-feedback" role="status">{#if phase === 'talking'}{t('talk-live')}{:else if phase === 'startingTalk' || phase === 'startingTest'}{t('talk-request')}{:else}<RequestFeedback value={notice} failed />{/if}</span>
   </div>
   {#if settingsOpen}
     <div id={panelId} class="talk-panel">
@@ -214,7 +215,7 @@
         <button type="button" disabled={phase === 'talking' || phase === 'startingTalk'}
           onclick={() => { if (testing) release(true); else void begin('test'); }}>{t(testing ? 'talk-stop-test' : 'talk-test')}</button>
       </div>
-      {#if listError}<span role="status">{listError}</span>{/if}
+      {#if listError}<span role="status"><RequestFeedback value={listError} failed /></span>{/if}
       {#if testing || sampleUrl}
         <div class="row">
           <meter min="-60" max="0" value={db} aria-label={t('talk-level')}></meter>
@@ -226,7 +227,7 @@
     </div>
   {/if}
 {:else if lookupError}
-  <div class="talk-controls"><button type="button" onclick={check}>{t('talk-retry')}</button><span class="talk-feedback" role="status">{lookupError}</span></div>
+  <div class="talk-controls"><button type="button" onclick={check}>{t('talk-retry')}</button><span class="talk-feedback" role="status"><RequestFeedback value={lookupError} failed /></span></div>
 {/if}
 <style>
   .talk-controls { grid-area: talk; justify-self: end; display: flex; align-items: center; gap: var(--space-2); position: relative; }

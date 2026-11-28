@@ -12,13 +12,15 @@ Choose `local`, `oidc`, `proxy-headers` or `oidc+proxy-headers` for `auth.mode`.
 
 The first successful external sign-in creates a regular WUI account with zero camera grants. Later sign-ins reuse the same provider, issuer and subject. The account appears in **Settings → Accounts** and in the camera grants selector. Administrators can explicitly link another sign-in method to the same account. Matching display names and email addresses never link accounts automatically. Disabling an account blocks its linked identities. Deleting it ends its sessions and removes its identities, password, camera grants and preferences. An eligible external user can sign in again as a new account. Historical audit entries retain their actor UUID.
 
+To change an existing account's role, sign in with an administrator and open **Settings → Accounts**. Choose **Viewer**, **User**, or **Admin** in the account's role dropdown, then select **Save role** and confirm. The account must be enabled. A saved role change ends that account's active sessions, so it must sign in again. Viewer limits camera grants to read access, snapshots, and recording downloads. User uses its camera grants as assigned. Admin has full access to all cameras and instance settings. Existing regular accounts start as User. Administrators change other accounts' roles. The acting administrator must still be active when the change is saved. OAuth groups determine sign-in eligibility. WUI account roles determine application access.
+
 Bootstrap the first administrator using the CLI. For example, run `npm run admin -- bootstrap oauth '<verified-sub>' 'Instance administrator'` or use `headers` and the trusted header username. The existing `external` form works with a single configured external provider. Bootstrap is available until the installation has an administrator, even if ordinary users have signed in.
 
 Set `localSessionMinutes` in `WUI_CONFIG` to control how long new password sessions last. For example, `localSessionMinutes: 10080` gives the browser cookie and server session a seven-day lifetime. It accepts whole minutes from 5 to 525600. When omitted, password sessions use `sessionMinutes` (480 minutes by default). Sign out and back in to get a session with the new lifetime.
 
 For OIDC configure `auth.oidc = { issuer, clientId, clientSecret, tokenEndpointAuth, ca }`. The exact redirection URL is `<publicOrigin><active browser API prefix>/v1/session/oidc/callback`. The discovery document, authorization endpoint, token endpoint and keys must be on the configured issuer origin. For [Authelia](https://www.authelia.com/configuration/identity-providers/openid-connect/clients/), register a confidential client with code grant, `openid` scope, optional `profile` for display names (set `auth.oidc.scopes` to `["openid", "profile"]` on the WUI as well), `require_pkce: true`, `pkce_challenge_method: S256`, and `client_secret_basic` (or configure `client_secret_post` at both ends).
 
-Configure the OAuth group allowlist in **Settings → Accounts → OAuth access**, or pin it in the deployment configuration. For example, within `auth.oidc`:
+Configure the OAuth group allowlist in **Settings → Accounts → OAuth access**, separating names with spaces or newlines, or pin it in the deployment configuration. For example, within `auth.oidc`:
 
 ```json
 {

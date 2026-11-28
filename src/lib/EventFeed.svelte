@@ -1,12 +1,13 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { t } from './api.js';
+  import RequestFeedback from './RequestFeedback.svelte';
+  import { t, type CallResult } from './api.js';
   import { dismissOnBackdrop } from './dialog.js';
   import { formatLocalTimestamp } from './dates.js';
   import type { CameraEvent, CameraDetail } from './models.js';
   import SearchSelect from './SearchSelect.svelte';
 
-  let { events, historyError, coordinateStream }: { events: CameraEvent[]; historyError: boolean; coordinateStream?: CameraDetail['coordinateStream'] } = $props();
+  let { events, historyError, coordinateStream }: { events: CameraEvent[]; historyError?: CallResult; coordinateStream?: CameraDetail['coordinateStream'] } = $props();
   const id = $props.id();
   let dialog: HTMLDialogElement;
   let title = $state<HTMLHeadingElement>();
@@ -101,7 +102,7 @@
     </button>
   </div>
   {@render filters()}
-  {#if historyError}<p class="notice" role="status">{t('history-unavailable')}</p>{/if}
+  {#if historyError}<p role="status"><RequestFeedback value={historyError} context={t('history-unavailable')} /></p>{/if}
   {@render list()}
 </section>
 

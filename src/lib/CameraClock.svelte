@@ -1,11 +1,12 @@
 <script lang="ts">
+  import RequestFeedback from './RequestFeedback.svelte';
   import SettingsDisclosure from './SettingsDisclosure.svelte';
-  import { api, errorText, operationId, outcomeText, t, type Outcome } from './api.js';
+  import { api, errorFeedback, operationId, outcomeFeedback, t, type Outcome, type Feedback } from './api.js';
   import { cameraTime, clockReading, clockOptionKeys, deviceClockZone, offsetLabel, readOffset, wallAtOffset, type ClockReading, type ClockChange, type ClockOptions, type ClockZone } from '../../shared/clock.js';
 
   let {base,csrf,access}: {base:string; csrf:string; access:{read:boolean; write:boolean; available:boolean}}=$props();
   let expanded=$state(false), busy=$state(false), reading=$state<ClockReading>();
-  let day=$state(''), time=$state(''), error=$state(''), message=$state('');
+  let day=$state(''), time=$state(''), error=$state<Feedback>(''), message=$state<Feedback>('');
   let zoneMode=$state('device'), fixedOffset=$state(''), deviceName=$state(''), deviceZone=$state<ClockZone>();
   const fieldId=$props.id();
   let legacyNtp=$state(false), draft=$state<ClockOptions>({});
@@ -42,7 +43,7 @@
     if (!expanded || !access.available || !access.read || busy) return;
     busy=true; error=''; message='';
     try {apply(await api<ClockReading>({path:base+'/clock'}));}
-    catch (err) {error=errorText(err);}
+    catch (err) {error=errorFeedback(err);}
     finally {busy=false;}
   }
   async function save(change:ClockChange) {
@@ -54,9 +55,9 @@
         const observed=clockReading.safeParse(result.data).data;
         if(observed) apply(observed,change.cameraTime===undefined);
         else if(access.read) apply(await api<ClockReading>({path:base+'/clock'}));
-        message=outcomeText(result);
-      } else error=outcomeText(result);
-    } catch(err){error=errorText(err);}
+        message=outcomeFeedback(result);
+      } else error=outcomeFeedback(result);
+    } catch(err){error=errorFeedback(err);}
     finally{busy=false;}
   }
   function sync() {
@@ -135,8 +136,8 @@
       {/if}
     {/if}
     {#if access.available && access.read}<div class="row"><button disabled={busy} onclick={refresh}>{t('clock-read')}</button></div>{/if}
-    {#if busy}<p role="status">{t('loading')}</p>{:else if message}<p role="status">{message}</p>{/if}
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    {#if busy}<p role="status">{t('loading')}</p>{:else if message}<p role="status"><RequestFeedback value={message} /></p>{/if}
+    {#if error}<p class="error" role="alert"><RequestFeedback value={error} failed /></p>{/if}
   {/if}
 </SettingsDisclosure>
 

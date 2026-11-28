@@ -1,7 +1,8 @@
+import { responseError, type UiError } from './api.js';
 import type { RecordingMetadata } from '../../shared/recordings.js';
 
 export class RecordingIndexError extends Error {
-  constructor(readonly reason: 'range' | 'http' | 'samples', readonly status?: number) {
+  constructor(readonly reason: 'range' | 'http' | 'samples', readonly status?: number, readonly requestError?: UiError) {
     super('recording-index-' + reason);
   }
 }
@@ -41,8 +42,7 @@ export async function recordingFrameTimes(path: string, signal: AbortSignal): Pr
   for (let count = 0; count < 128; count++) {
     const response = await fetch(path, { headers: { range: 'bytes=' + offset + '-' + (offset + chunk - 1) }, signal });
     if (![200,206].includes(response.status)) {
-      await response.body?.cancel();
-      throw new RecordingIndexError('http', response.status);
+      throw new RecordingIndexError('http', response.status, await responseError(response, 'MEDIA_UNAVAILABLE'));
     }
     // Streaming proxies may omit Content-Length. Content-Range identifies the MP4 bytes.
     const range = /^bytes (\d+)-(\d+)\/(?:\d+|\*)$/i.exec(response.headers.get('content-range') ?? '');

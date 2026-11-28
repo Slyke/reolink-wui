@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { api, errorText, operationId, outcomeText, t, type Outcome } from './api.js';
+  import RequestFeedback from './RequestFeedback.svelte';
+  import { api, errorFeedback, operationId, outcomeFeedback, t, type Outcome, type Feedback } from './api.js';
   import type { BridgeSummary, CameraSummary } from './models.js';
   import SearchSelect from './SearchSelect.svelte';
 
@@ -8,7 +9,7 @@
   let bridge = $state(''), callbackId = $state(''), edit = $state(false), destination = $state('');
   let selected = $state<string[]>([]), filters = $state('');
   let list = $state<Callback[]>([]), destinations = $state<string[]>([]);
-  let busy = $state(false), error = $state(''), message = $state('');
+  let busy = $state(false), error = $state<Feedback>(''), message = $state<Feedback>('');
   const endpoint = () => '/api/v1/admin/bridges/' + bridge + '/callbacks';
   let generation = 0;
   const load = async () => {
@@ -20,7 +21,7 @@
       if (current !== generation) return;
       list = data.callbacks;
       destinations = data.destinations;
-    } catch (err) { if (current === generation) error = errorText(err); }
+    } catch (err) { if (current === generation) error = errorFeedback(err); }
   };
   const select = ({ item }: { item: Callback }) => {
     callbackId = item.id;
@@ -40,12 +41,12 @@
           ...(action === 'remove' ? { confirmation: true } : { destination, cameras: selected, events: filters.split(',').map(value => value.trim()).filter(Boolean) })
         }
       });
-      message = outcomeText(value);
+      message = outcomeFeedback(value);
       if (value.outcome === 'confirmed') {
         callbackId = ''; edit = false; selected = []; filters = ''; destination = '';
       }
       await load();
-    } catch (err) { error = errorText(err); }
+    } catch (err) { error = errorFeedback(err); }
     finally { busy = false; }
   };
   $effect(() => { const selected = bridge; const available = bridges.find(item => item.id === selected)?.callbacks; void available; void load(); });
@@ -54,8 +55,8 @@
 {#if bridges.length}
   <section class="panel stack">
     <h2 class="panel-title">{t('callbacks')}</h2>
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
-    {#if message}<p role="status">{message}</p>{/if}
+    {#if error}<p class="error" role="alert"><RequestFeedback value={error} failed /></p>{/if}
+    {#if message}<p role="status"><RequestFeedback value={message} /></p>{/if}
     <SearchSelect label={t('bridge')} bind:value={bridge} disabled={busy}
       options={bridges.map(item => ({ value: item.id, label: item.label, detail: item.id }))}
       onchange={() => { edit = false; callbackId = ''; selected = []; destination = ''; filters = ''; error = ''; message = ''; }} />

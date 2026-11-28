@@ -1,6 +1,7 @@
 <script lang="ts">
+  import RequestFeedback from '$lib/RequestFeedback.svelte';
   import { onMount } from 'svelte';
-  import { api, errorText, t } from '$lib/api.js';
+  import { api, apiResponse, errorFeedback, t, type Feedback, type CallResult } from '$lib/api.js';
   import ConnectionTls from '$lib/ConnectionTls.svelte';
   import SearchSelect from '$lib/SearchSelect.svelte';
   import { useAdministration, useWorkspace } from '$lib/workspace.js';
@@ -17,7 +18,7 @@
   let maxEvents = $state<number | undefined>(100), ttlSeconds = $state<number | undefined>(86400);
   const memorySelected = $derived(mode === 'memory' || (mode === 'defaults' && settings?.defaults.backend === 'memory'));
   let passwordConfigured = $state(false), clearPassword = $state(false);
-  let error = $state(''), loading = $state(true);
+  let error = $state<Feedback>(''), loading = $state(true);
   const connection = $derived({
     url: endpoint, rejectUnauthorized: verify,
     ...(ca.trim() ? { ca: ca.trim() } : {}),
@@ -26,7 +27,7 @@
   const testDraft = $derived(mode === 'valkey' ? { mode, valkey: connection } :
     mode === 'defaults' && settings?.defaults.backend === 'valkey' ? { mode } : undefined);
   let testing = $state(false);
-  let feedback = $state<{ text: string; failed: boolean }>();
+  let feedback = $state<CallResult>();
   $effect(() => { void testDraft; feedback = undefined; });
 
   const testConnection = async () => {
@@ -35,14 +36,14 @@
     testing = true;
     feedback = undefined;
     try {
-      const result = await api<ValkeyTestResult>({
+      const { data: result, correlationId } = await apiResponse<ValkeyTestResult>({
         path: '/api/v1/admin/event-history/test', method: 'POST', body: draft, csrf: workspace.current().csrf
       });
       if (draft === testDraft) feedback = result.connected
-        ? { text: t('history-test-passed', { ms: result.elapsedMs }), failed: false }
-        : { text: t('history-test-' + result.failure), failed: true };
+        ? { status: 'confirmed', correlationId, detail: t('history-test-passed', { ms: result.elapsedMs }) }
+        : { status: 'failed', correlationId, detail: t('history-test-' + result.failure) };
     } catch (err) {
-      if (draft === testDraft) feedback = { text: errorText(err), failed: true };
+      if (draft === testDraft) feedback = errorFeedback(err);
     } finally { testing = false; }
   };
 
@@ -66,7 +67,7 @@
       password = '';
       clearPassword = false;
       error = '';
-    } catch (err) { error = errorText(err); }
+    } catch (err) { error = errorFeedback(err); }
     finally { loading = false; }
   };
   const save = async () => {
@@ -82,7 +83,7 @@
 <svelte:head><title>{t('event-history')} · {t('title')}</title></svelte:head>
 <section class="panel stack" aria-labelledby="history-title">
   <h2 id="history-title" class="panel-title">{t('event-history')}</h2>
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if error}<p class="error" role="alert"><RequestFeedback value={error} failed /></p>{/if}
   {#if loading}<p role="status">{t('loading')}</p>
   {:else if settings}
     <form class="stack" onsubmit={event => { event.preventDefault(); void save(); }}>
@@ -137,7 +138,7 @@
           </button>
         {/if}
       </div>
-      {#if feedback}<p class:error={feedback.failed} role={feedback.failed ? 'alert' : 'status'}>{feedback.text}</p>{/if}
+      {#if feedback}<p role={feedback.status === 'failed' ? 'alert' : 'status'}><RequestFeedback value={feedback} /></p>{/if}
     </form>
   {:else}<div class="row"><button onclick={load}>{t('refresh')}</button></div>{/if}
 </section>

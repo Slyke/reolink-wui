@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, onDestroy, untrack } from 'svelte';
-  import { api, t, url } from './api.js';
+  import RequestFeedback from './RequestFeedback.svelte';
+  import { api, errorFeedback, t, url, type CallResult } from './api.js';
   import { frameDetails, frameIndex, RecordingIndexError, recordingFrameTimes, recordingJson } from './recording-frames.js';
   import { dismissOnBackdrop } from './dialog.js';
   import { recordingDuration, recordingKinds } from './recordings.js';
@@ -22,8 +23,8 @@
   let jsonOpen = $state(false), compactVideo = $state(false), copyStatus = $state('');
   let jsonScope = $state<'frame'|'all'>('frame'), jsonPage = $state(0);
   const pageSize = 64;
-  let times = $state.raw<number[]>([]), indexError = $state(''), indexRetry = $state(0);
-  let metadataFailed = $state(false), currentTime = $state(0), videoWidth = $state(16), videoHeight = $state(9);
+  let times = $state.raw<number[]>([]), indexError = $state<CallResult>(), indexRetry = $state(0);
+  let metadataError = $state<CallResult>(), currentTime = $state(0), videoWidth = $state(16), videoHeight = $state(9);
   const indexOfFrame = $derived(frameIndex(times,currentTime));
   const frame = $derived(frameDetails(indexOfFrame,times[indexOfFrame] ?? currentTime,metadata));
   const boxes = $derived(frame.objects?.filter(object => object.bounding_box?.coordinate_space === 'normalized_top_left') ?? []);
@@ -58,21 +59,22 @@
   $effect(() => {
     const path = source, loaded = ready;
     void indexRetry;
-    times = []; indexError = '';
+    times = []; indexError = undefined;
     if (!path || !loaded) return;
     const controller = new AbortController();
     void recordingFrameTimes(path,controller.signal).then(value => {
       if (!controller.signal.aborted) times = value;
     }).catch(error => {
       if (!controller.signal.aborted) indexError = error instanceof RecordingIndexError
-        ? t('recording-index-' + error.reason, { status: error.status ?? '' }) : t('recording-index-failed');
+        ? { ...errorFeedback(error.requestError), detail: t('recording-index-' + error.reason, { status: error.status ?? '' }) }
+        : { status: 'failed', detail: t('recording-index-failed') };
     });
     return () => controller.abort();
   });
   const fileBase = $derived((name.replace(/[^a-zA-Z0-9_-]+/g,'-') || 'camera') + '-' + variant.start.replaceAll(':','-') + '-' + variant.stream);
   const currentJson = $derived(JSON.stringify(frame,null,2));
   const exportAll = () => recordingJson(times,metadata,{ camera,recordingId:variant.id,stream:variant.stream,start:variant.start,end:variant.end });
-  const allReady = $derived(times.length > 0 && (!metadataAvailable || !!metadata || metadataFailed));
+  const allReady = $derived(times.length > 0 && (!metadataAvailable || !!metadata || !!metadataError));
   const jsonPageCount = $derived(Math.max(1,Math.ceil(times.length / pageSize)));
   const pageJson = $derived.by(() => {
     if (!jsonOpen || jsonScope !== 'all') return '';
@@ -101,7 +103,7 @@
   };
   $effect(() => {
     const clip = variant.id, currentCamera = camera, loaded = ready, available = metadataAvailable;
-    untrack(() => { metadata = undefined; metadataFailed = false; });
+    untrack(() => { metadata = undefined; metadataError = undefined; });
     if (!loaded || !available) return;
     const controller = new AbortController();
     const path = '/api/v1/cameras/' + currentCamera + '/recordings/' + clip + '/metadata';
@@ -117,7 +119,7 @@
         page = result.nextPage;
       }
     };
-    void load().catch(() => { if (!controller.signal.aborted) metadataFailed = true; });
+    void load().catch(error => { if (!controller.signal.aborted) metadataError = errorFeedback(error); });
     return () => controller.abort();
   });
   let seekTime = 0;
@@ -170,7 +172,7 @@
           const body = await response.json().catch(() => ({}));
           const details = body.details ?? {};
           const stage = typeof details.playbackReason === 'string' && recordingStages.includes(details.playbackReason as typeof recordingStages[number]) ? details.playbackReason : undefined;
-          if (!controller.signal.aborted) failure = { status: response.status, stage, correlationId: body.correlationId, bridgeCorrelationId: details.bridgeCorrelationId };
+          if (!controller.signal.aborted) failure = { status: response.status, stage, correlationId: body.correlationId ?? response.headers.get('x-correlation-id') ?? undefined, bridgeCorrelationId: body.bridgeCorrelationId ?? details.bridgeCorrelationId };
           return;
         }
         await response.body?.cancel();
@@ -293,10 +295,10 @@
           </svg>
         {/if}
       </div>
-      {#if indexError}<p class="notice">{indexError} <button onclick={() => { indexRetry++; }}>{t('retry')}</button></p>{/if}
+      {#if indexError}<p role="status"><RequestFeedback value={indexError} /> <button onclick={() => { indexRetry++; }}>{t('retry')}</button></p>{/if}
       {#if jsonOpen}
         <section class="recording-json" id={id+'-json'} aria-label={t('recording-metadata-json')}>
-          {#if metadataFailed}<p class="notice">{t('recording-metadata-failed')}</p>
+          {#if metadataError}<p role="status"><RequestFeedback value={metadataError} context={t('recording-metadata-failed')} /></p>
           {:else if !metadataAvailable}<p class="muted">{t('recording-metadata-unsupported')}</p>
           {:else if metadata?.truncated}<p class="notice">{t('recording-metadata-truncated')}</p>
           {:else if metadata && !metadata.frames.some(sample => sample.objects.length)}<p class="muted">{t('recording-metadata-empty')}</p>{/if}
@@ -306,10 +308,10 @@
     {/if}
     {#if failure}
       <div class="stack notice" role="alert">
-        <p class="error">{errorMessage}</p>
+        <p><RequestFeedback value={{ status: 'failed', detail: errorMessage, correlationId: failure.correlationId, bridgeCorrelationId: failure.bridgeCorrelationId }} /></p>
         <div class="row"><button onclick={() => { retry++; }}>{t('recording-retry')}</button></div>
-        {#if failure.status || failure.correlationId || failure.bridgeCorrelationId}
-          <details><summary>{t('recording-failure-details')}</summary><pre>{JSON.stringify(failure,null,2)}</pre></details>
+        {#if failure.status || failure.stage}
+          <details><summary>{t('recording-failure-details')}</summary><pre>{JSON.stringify({ status: failure.status, stage: failure.stage },null,2)}</pre></details>
         {/if}
       </div>
     {/if}

@@ -1,14 +1,15 @@
 <script lang="ts">
+  import RequestFeedback from './RequestFeedback.svelte';
   import type { FtpChanges, FtpDestination } from '../../shared/ftp.js';
   import type { OptionView } from '../../shared/device-options.js';
   import SettingsDisclosure from './SettingsDisclosure.svelte';
-  import { api, errorText, operationId, outcomeText, t, type Outcome } from './api.js';
+  import { api, errorFeedback, operationId, outcomeFeedback, t, type Outcome, type Feedback } from './api.js';
 
   let {base,csrf,online,available,access}:{base:string;csrf:string;online:boolean;available:boolean;access:{read:boolean;write:boolean}}=$props();
   let expanded=$state(false), busy=$state(false), supported=$state<boolean>(), view=$state<FtpDestination>();
   let draft=$state<FtpDestination['fields']>({server:'',port:21});
   let password=$state(''), clearPassword=$state(false), enabled=$state<boolean>(), savedEnabled=$state<boolean>();
-  let error=$state(''), message=$state(''), taskError=$state(''), taskMessage=$state('');
+  let error=$state<Feedback>(''), message=$state<Feedback>(''), taskError=$state<Feedback>(''), taskMessage=$state<Feedback>('');
   const editable=$derived(access.write && online && !busy);
   const needsPassword=$derived(!!view?.passwordStored && (draft.server!==view.fields.server || draft.port!==view.fields.port) && !password && !clearPassword);
   function accept(value:FtpDestination){
@@ -36,9 +37,9 @@
         const task=await api<OptionView>({path:base+'/options/ftp'});
         const value=task.fields.ftpEnabled?.value;
         savedEnabled=enabled=typeof value==='boolean'?value:undefined;
-      }catch(err){taskError=errorText(err);}
+      }catch(err){taskError=errorFeedback(err);}
       return !taskError;
-    }catch(err){error=errorText(err);return false;}
+    }catch(err){error=errorFeedback(err);return false;}
     finally{busy=false;}
   }
   function toggle(open:boolean){
@@ -54,9 +55,9 @@
       if(result.outcome==='confirmed' || (result.outcome==='unverified' && result.data)){
         if(result.data)accept(result.data);
         else accept(await api<FtpDestination>({path:base+'/ftp'}));
-        message=outcomeText(result,result.outcome==='unverified'?t('ftp-password-unverified'):undefined);
-      }else error=outcomeText(result);
-    }catch(err){error=errorText(err);}
+        message=outcomeFeedback(result,result.outcome==='unverified'?t('ftp-password-unverified'):undefined);
+      }else error=outcomeFeedback(result);
+    }catch(err){error=errorFeedback(err);}
     finally{busy=false;}
   }
   async function saveTask(){
@@ -64,9 +65,9 @@
     busy=true;taskError='';taskMessage='';
     try{
       const result=await api<Outcome>({path:base+'/options/ftp',method:'PUT',csrf,body:{operationId:operationId(),fields:{ftpEnabled:enabled}}});
-      if(result.outcome==='confirmed'){enabled=savedEnabled=result.data.fields.ftpEnabled.value;taskMessage=outcomeText(result);}
-      else taskError=outcomeText(result);
-    }catch(err){taskError=errorText(err);}
+      if(result.outcome==='confirmed'){enabled=savedEnabled=result.data.fields.ftpEnabled.value;taskMessage=outcomeFeedback(result);}
+      else taskError=outcomeFeedback(result);
+    }catch(err){taskError=errorFeedback(err);}
     finally{busy=false;}
   }
 </script>
@@ -99,16 +100,16 @@
           {#if access.write}<div class="row"><button class="primary" disabled={!editable || needsPassword || !Object.keys(changes()).length}>{t('ftp-save')}</button></div>{/if}
         </form>
       {/if}
-      {#if error}<p class="error" role="alert">{error}</p>{/if}
-      {#if message}<p role="status">{message}</p>{/if}
+      {#if error}<p class="error" role="alert"><RequestFeedback value={error} failed /></p>{/if}
+      {#if message}<p role="status"><RequestFeedback value={message} /></p>{/if}
       {#if savedEnabled!==undefined}
         <form class="row" onsubmit={event=>{event.preventDefault();void saveTask();}}>
           <label class="check"><input type="checkbox" bind:checked={enabled} disabled={!editable}/>{t('device-field-ftpEnabled')}</label>
           {#if access.write}<button disabled={!editable || enabled===savedEnabled}>{t('ftp-save-task')}</button>{/if}
         </form>
       {/if}
-      {#if taskError}<p class="error" role="alert">{taskError}</p>{/if}
-      {#if taskMessage}<p role="status">{taskMessage}</p>{/if}
+      {#if taskError}<p class="error" role="alert"><RequestFeedback value={taskError} failed /></p>{/if}
+      {#if taskMessage}<p role="status"><RequestFeedback value={taskMessage} /></p>{/if}
       <div class="row"><button onclick={refresh} disabled={busy}>{t('ftp-reload')}</button></div>
     {/if}
   {/if}

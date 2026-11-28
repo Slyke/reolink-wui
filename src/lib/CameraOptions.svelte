@@ -1,7 +1,8 @@
 <script lang="ts">
+  import RequestFeedback from './RequestFeedback.svelte';
   import type { Snippet } from 'svelte';
   import SettingsDisclosure from './SettingsDisclosure.svelte';
-  import { api,errorText,operationId,outcomeText,t,type Outcome } from './api.js';
+  import { api,errorFeedback,operationId,outcomeFeedback,t,type Outcome, type Feedback } from './api.js';
   import { optionTypes,type OptionGroup,type OptionValue,type OptionView } from '../../shared/device-options.js';
 
   let {base,csrf,online,group,linked=[],title,access,children,extra}:{
@@ -11,7 +12,7 @@
   let expanded=$state(false), busy=$state(false);
   let views=$state<Partial<Record<OptionGroup,OptionView>>>({});
   let drafts=$state<Partial<Record<OptionGroup,Record<string,OptionValue>>>>({});
-  let errors=$state<Partial<Record<OptionGroup,string>>>({}), messages=$state<Partial<Record<OptionGroup,string>>>({});
+  let errors=$state<Partial<Record<OptionGroup,Feedback>>>({}), messages=$state<Partial<Record<OptionGroup,Feedback>>>({});
   const depends:Record<string,string>={redGain:'whiteBalance',blueGain:'whiteBalance',dayHighlight:'dayTone',dayShadow:'dayTone',nightHighlight:'nightTone',nightShadow:'nightTone'};
   function dependsOnManual(section:OptionGroup,key:string){
     const mode=depends[key];
@@ -33,7 +34,7 @@
       for(const section of groups){
         errors[section]='';messages[section]='';
         try{views[section]=await api<OptionView>({path:base+'/options/'+section});drafts[section]={};}
-        catch(err){errors[section]=errorText(err);}
+        catch(err){errors[section]=errorFeedback(err);}
       }
     }finally{busy=false;}
     return groups.every(section=>!errors[section]);
@@ -45,9 +46,9 @@
     busy=true;errors[section]='';messages[section]='';
     try{
       const result=await api<Outcome>({path:base+'/options/'+section,method:'PUT',csrf,body:{operationId:operationId(),fields}});
-      if(result.outcome==='confirmed'){views[section]=result.data;drafts[section]={};messages[section]=outcomeText(result);}
-      else errors[section]=outcomeText(result);
-    }catch(err){errors[section]=errorText(err);}
+      if(result.outcome==='confirmed'){views[section]=result.data;drafts[section]={};messages[section]=outcomeFeedback(result);}
+      else errors[section]=outcomeFeedback(result);
+    }catch(err){errors[section]=errorFeedback(err);}
     finally{busy=false;}
   }
 </script>
@@ -90,8 +91,8 @@
           </form>
           {@render extra?.(view,(next)=>{views[section]=next;drafts[section]={};})}
         {:else if view && groups.length===1}<p class="muted">{t('device-options-empty')}</p>{/if}
-        {#if errors[section]}<p class="error" role="alert">{t('device-group-'+section)} · {errors[section]}</p>{/if}
-        {#if messages[section]}<p role="status">{messages[section]}</p>{/if}
+        {#if errors[section]}<p class="error" role="alert"><RequestFeedback value={errors[section]} context={t('device-group-'+section)} failed /></p>{/if}
+        {#if messages[section]}<p role="status"><RequestFeedback value={messages[section]} /></p>{/if}
       {/each}
       {#if groups.length>1 && groups.every(section=>views[section] && !Object.keys(views[section]!.fields).length)}<p class="muted">{t('device-options-empty')}</p>{/if}
       <div class="row"><button disabled={busy} onclick={refresh}>{t('device-reload-options')}</button></div>

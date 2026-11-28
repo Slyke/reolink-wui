@@ -1,7 +1,8 @@
 <script lang="ts">
+  import RequestFeedback from './RequestFeedback.svelte';
   import { onDestroy, onMount } from 'svelte';
   import type { StorageInfo } from '../../shared/recordings.js';
-  import { api, errorText, operationId, outcomeText, t, type Outcome } from './api.js';
+  import { api, errorFeedback, operationId, outcomeFeedback, t, type Outcome, type Feedback } from './api.js';
   import StorageCards from './StorageCards.svelte';
 
   let { base, cameraName, csrf, canFormat }: {
@@ -9,7 +10,7 @@
   } = $props();
   let storage = $state<StorageInfo>();
   let reading = $state(false), formatting = $state(false);
-  let error = $state(''), status = $state('');
+  let error = $state<Feedback>(''), status = $state<Feedback>('');
   let section: HTMLElement;
   const reads = new AbortController();
   export const working = () => reading || formatting;
@@ -27,7 +28,7 @@
       storage = await api<StorageInfo>({ path: base + '/storage?format=' + canFormat, signal: reads.signal });
     } catch (cause) {
       storage = undefined;
-      if (!reads.signal.aborted) error = errorText(cause);
+      if (!reads.signal.aborted) error = errorFeedback(cause);
       return false;
     } finally { reading = false; }
   }
@@ -40,12 +41,13 @@
     try {
       const result = await api<Outcome>({ path: base + '/storage/format', method: 'POST', csrf,
         body: { operationId: operationId(), slot: card.number, source: card.formatSource, confirm: true } });
-      if (result.reason === 'STORAGE_FORMAT_ACCEPTED') status = outcomeText(result);
-      else error = outcomeText(result);
+      const feedback = outcomeFeedback(result);
+      if (feedback.status === 'acknowledged' || feedback.status === 'confirmed') status = feedback;
+      else error = feedback;
       storage = undefined;
     } catch (cause) {
       storage = undefined;
-      error = errorText(cause);
+      error = errorFeedback(cause);
     } finally { formatting = false; }
   }
 </script>
@@ -56,8 +58,8 @@
     <button disabled={working()} onclick={refresh}>{t('storage-refresh')}</button>
   </div>
   {#if reading || formatting}<p role="status">{t('loading')}</p>{/if}
-  {#if error}<p role="alert" class="error">{error}</p>{/if}
-  {#if status}<p role="status">{status}</p>{/if}
+  {#if error}<p role="alert" class="error"><RequestFeedback value={error} failed /></p>{/if}
+  {#if status}<p role="status"><RequestFeedback value={status} /></p>{/if}
   {#if storage}
     <StorageCards cards={storage.cards}>
       {#snippet actions(card)}

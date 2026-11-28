@@ -27,7 +27,7 @@ export type BridgeSummary = {
   eventSources: EventSource[]; availableEventSources: EventSource[];
 };
 export type CameraSummary = { id: string; bridge: string; label: string };
-export type Account = { id: string; label: string; username?: string; admin: number; enabled: number; types: (import('../../shared/sign-in.js').AccountType | 'legacy')[] };
+export type Account = { id: string; label: string; username?: string; admin: number; role: import('../../shared/access.js').AccountRole; enabled: number; types: (import('../../shared/sign-in.js').AccountType | 'legacy')[] };
 
 export const cameraStatus = (camera: Camera) => camera.availability.stale ? 'stale'
   : (camera.availability.online === undefined ? 'waiting' : (camera.availability.online ? 'online' : 'offline'));

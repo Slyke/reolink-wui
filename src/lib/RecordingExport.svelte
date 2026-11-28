@@ -1,14 +1,15 @@
 <script lang="ts">
+  import RequestFeedback from './RequestFeedback.svelte';
   import { onDestroy } from 'svelte';
-  import { api, t, url, errorText } from './api.js';
+  import { apiResponse, t, url, errorFeedback, type Feedback } from './api.js';
   import { recordingGaps, type RecordingGroup } from '../../shared/recording-groups.js';
 
   let { camera, date, recordings, photos, videos, complete }: {
     camera:string; date:string; recordings:RecordingGroup[]; photos:boolean; videos:boolean; complete:boolean
   } = $props();
   let range = $state('');
-  let message = $state('');
-  let error = $state('');
+  let message = $state<Feedback>('');
+  let error = $state<Feedback>('');
   let busy = $state(false);
   const gaps = $derived(complete && recordings.length ? recordingGaps(date,recordings) : []);
   let controller: AbortController | undefined;
@@ -26,15 +27,15 @@
     }
     const path = '/api/v1/cameras/' + camera + '/recordings/export?' + params;
     try {
-      const {count} = await api<{count:number}>({path,signal:current.signal});
+      const {data: {count}, correlationId} = await apiResponse<{count:number}>({path,signal:current.signal});
       if (current.signal.aborted) return;
-      if (!count) {message = t(kind === 'photos' ? 'export-no-photos' : 'export-no-videos');return;}
+      if (!count) {message = {status:'confirmed', correlationId, detail:t(kind === 'photos' ? 'export-no-photos' : 'export-no-videos')};return;}
       const a = document.createElement('a');
       a.href = url(path + '&download=1');
       a.download = '';
       document.body.append(a); a.click(); a.remove();
-      message = t('export-started',{count});
-    } catch (cause) {if (!current.signal.aborted) error = errorText(cause);}
+      message = {status:'confirmed', correlationId, detail:t('export-started',{count})};
+    } catch (cause) {if (!current.signal.aborted) error = errorFeedback(cause);}
     finally {if (current === controller) busy = false;}
   }
 </script>
@@ -54,8 +55,8 @@
         {#if videos}<button disabled={busy} onclick={() => download('videos')}>{t('export-mp4')}</button>{/if}
       </div>
       {#if photos}<small class="muted">{t('export-png-hint')}</small>{/if}
-      {#if busy || message}<p role="status">{busy ? t('export-checking') : message}</p>{/if}
-      {#if error}<p role="alert" class="error">{error}</p>{/if}
+      {#if busy || message}<p role="status"><RequestFeedback value={busy ? t('export-checking') : message} /></p>{/if}
+      {#if error}<p role="alert" class="error"><RequestFeedback value={error} failed /></p>{/if}
     </div>
   </details>
 {/if}

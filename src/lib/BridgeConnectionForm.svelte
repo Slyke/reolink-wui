@@ -1,10 +1,11 @@
 <script lang="ts">
+  import RequestFeedback from './RequestFeedback.svelte';
   import { defaultCameraReadRetries, maxCameraReadRetries, type BridgeConnections } from '../../shared/bridges.js';
   import InfoTip from './InfoTip.svelte';
   import ConnectionTls from './ConnectionTls.svelte';
   import type { BridgeTest } from '../../shared/bridges.js';
   import { useWorkspace } from './workspace.js';
-  import { api, errorText, t } from './api.js';
+  import { apiResponse, errorFeedback, t, type Feedback } from './api.js';
   import { useAdministration } from './workspace.js';
 
   let { configuration, onsaved, oncancel }: {
@@ -14,8 +15,8 @@
   const initial = () => configuration;
   const admin = useAdministration();
   const workspace = useWorkspace();
-  let testing = $state(false), testError = $state('');
-  let testResult = $state<BridgeTest>();
+  let testing = $state(false), testError = $state<Feedback>('');
+  let testResult = $state<{ data: BridgeTest; correlationId?: string }>();
   const busy = $derived(admin.busy() || testing);
   let id = $state(initial()?.id ?? 'bridge-' + crypto.randomUUID().slice(0,8)), label = $state(initial()?.label ?? '');
   let cameraIds = $state(initial()?.cameraIds.join(', ') ?? '');
@@ -72,11 +73,11 @@
   const test = async () => {
     testing = true; testError = ''; testResult = undefined;
     try {
-      testResult = await api<BridgeTest>({
+      testResult = await apiResponse<BridgeTest>({
         path: '/api/v1/admin/bridges/test', method: 'POST', csrf: workspace.current().csrf,
         body: { configuration: connection() }
       });
-    } catch (error) { testError = errorText(error); }
+    } catch (error) { testError = errorFeedback(error); }
     finally { testing = false; }
   };
 </script>
@@ -174,16 +175,19 @@
       onclick={event => { if (event.currentTarget.form?.reportValidity()) void test(); }}>{t(testing ? 'bridge-testing' : 'bridge-test')}</button>
     {#if oncancel}<button type="button" disabled={busy} onclick={oncancel}>{t('cancel')}</button>{/if}
   </div>
-  {#if testError}<p class="error" role="alert">{testError}</p>{/if}
+  {#if testError}<p class="error" role="alert"><RequestFeedback value={testError} failed /></p>{/if}
   {#if testResult}
     <div class="table-scroll table-surface" role="status">
       <table class="status-table">
         <thead><tr><th>{t('transport')}</th><th>{t('connection')}</th><th>{t('bridge-test-time')}</th></tr></thead>
-        <tbody>{#each testResult.results as result (result.source)}
-          <tr><th>{result.transport}</th><td>{t('bridge-test-' + result.status)}{#if result.failure} · {t('bridge-test-failure-' + result.failure)}{/if}</td><td>{result.elapsedMs} ms</td></tr>
+        <tbody>{#each testResult.data.results as result (result.source)}
+          <tr><th>{result.transport}</th><td>{#if result.status === 'disabled'}{t('bridge-test-disabled')}{:else}<RequestFeedback value={{
+            status:result.status === 'passed' ? 'confirmed' : 'failed', correlationId:testResult.correlationId,
+            detail:result.failure ? t('bridge-test-failure-' + result.failure) : result.status === 'passed' ? t('bridge-test-passed') : undefined
+          }} />{/if}</td><td>{result.elapsedMs} ms</td></tr>
         {/each}</tbody>
       </table>
     </div>
-    <p class="muted">{t('bridge-test-cameras', { count: testResult.cameraCount })}</p>
+    <p class="muted">{t('bridge-test-cameras', { count: testResult.data.cameraCount })}</p>
   {/if}
 </form>

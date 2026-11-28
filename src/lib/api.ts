@@ -10,15 +10,32 @@ export const url = (path: string) => buildApiUrl({
   url: path, apiBasePath: typeof document === 'undefined' ? '/api' : document.documentElement.dataset.apiBasePath
 });
 
+type References = { correlationId?: string; bridgeCorrelationId?: string };
+
 export class UiError extends Error {
-  constructor(readonly reason: string, readonly correlation?: string, readonly status?: number) { super(reason); }
+  constructor(readonly reason: string, readonly correlation?: string, readonly status?: number, readonly bridgeCorrelationId?: string) { super(reason); }
 }
 
-export type Outcome = { id?: string; outcome: string; data?: any; reason?: string; cameraStatus?: number; correlationId?: string; bridgeCorrelationId?: string };
+type OperationStatus = 'confirmed' | 'pending' | 'unverified' | 'unknown' | 'rejected';
+export type Outcome = References & { id?: string; outcome: OperationStatus; data?: any; reason?: string; cameraStatus?: number };
+export type CallResult = References & { status: OperationStatus | 'acknowledged' | 'failed'; detail?: string; verificationFailed?: boolean };
+export type Feedback = string | CallResult;
 
-export const api = async <T>({ path, method = 'GET', body, csrf, image = false, keepalive, signal }: {
+type ApiRequest = {
   path: string; method?: string; body?: unknown; csrf?: string; image?: boolean; keepalive?: boolean; signal?: AbortSignal
-}): Promise<T> => {
+};
+
+type ApiFailure = References & { reason?: string; error?: string; details?: { bridgeCorrelationId?: string } };
+
+export async function responseError(response: Response, fallback: string, value?: ApiFailure) {
+  let body = value;
+  if (!body && response.headers.get('content-type')?.includes('json')) body = await response.json().catch(() => undefined);
+  else if (!body) await response.body?.cancel();
+  return new UiError(body?.reason ?? body?.error ?? fallback, body?.correlationId ?? response.headers.get('x-correlation-id') ?? undefined,
+    response.status, body?.bridgeCorrelationId ?? body?.details?.bridgeCorrelationId);
+}
+
+export const apiResponse = async <T>({ path, method = 'GET', body, csrf, image = false, keepalive, signal }: ApiRequest): Promise<{ data: T; correlationId?: string }> => {
   try {
     const response = await fetch(url(path), {
       method, cache: 'no-store', keepalive, signal,
@@ -29,16 +46,22 @@ export const api = async <T>({ path, method = 'GET', body, csrf, image = false, 
       },
       body: body === undefined ? undefined : JSON.stringify(body)
     });
-    if (response.status === 204) return undefined as T;
-    if (image && response.ok && ['image/png', 'image/jpeg'].includes(response.headers.get('content-type') ?? '')) return await response.blob() as T;
-    const value = await response.json();
-    if (!response.ok && !value.id) throw new UiError(value.reason ?? value.error ?? 'INTERNAL', value.correlationId ?? response.headers.get('x-correlation-id') ?? undefined, response.status);
-    return value as T;
+    const correlationId = response.headers.get('x-correlation-id') ?? undefined;
+    if (response.status === 204) return { data: undefined as T, correlationId };
+    if (image && response.ok && ['image/png', 'image/jpeg'].includes(response.headers.get('content-type') ?? '')) {
+      return { data: await response.blob() as T, correlationId };
+    }
+    const value = await response.json().catch(() => { throw new UiError('PROXY_UNAVAILABLE', correlationId, response.status); });
+    if (!response.ok && !value?.id) throw await responseError(response, 'INTERNAL', value);
+    if (value?.outcome && !value.correlationId && correlationId) value.correlationId = correlationId;
+    return { data: value as T, correlationId };
   } catch (error) {
     if (error instanceof UiError) throw error;
     throw new UiError('PROXY_UNAVAILABLE');
   }
 };
+
+export const api = async <T>(request: ApiRequest): Promise<T> => (await apiResponse<T>(request)).data;
 
 export const fetchPreview = async ({ path, etag, signal }: {
   path: string; etag?: string; signal: AbortSignal
@@ -53,21 +76,26 @@ export const fetchPreview = async ({ path, etag, signal }: {
     if (response.ok && ['image/jpeg', 'image/png'].includes(response.headers.get('content-type') ?? '')) {
       return { image: await response.blob(), etag: nextEtag };
     }
-    const value = await response.json();
-    throw new UiError(value.reason ?? value.error ?? 'MEDIA_UNAVAILABLE', response.headers.get('x-correlation-id') ?? undefined);
+    throw await responseError(response, 'MEDIA_UNAVAILABLE');
   } catch (error) {
     if (error instanceof UiError) throw error;
     throw new UiError('PROXY_UNAVAILABLE');
   }
 };
 
-export const errorText = (error: unknown) => error instanceof UiError
-  ? t('error-' + error.reason) + (error.correlation ? ' · ' + t('correlation') + ' ' + error.correlation : '')
-  : t('error-INTERNAL');
+export const errorFeedback = (error: unknown): CallResult => error instanceof UiError
+  ? { status: 'failed', detail: t('error-' + error.reason), correlationId: error.correlation, bridgeCorrelationId: error.bridgeCorrelationId }
+  : { status: 'failed', detail: t('error-INTERNAL') };
 
-export const outcomeText = (value: Outcome, message = value.reason ? t('error-' + value.reason) : t(value.outcome)) => (
-  message
-  + (value.bridgeCorrelationId ? ' · ' + t('correlation') + ' ' + value.bridgeCorrelationId : '')
-);
+export function outcomeFeedback(value: Outcome, detail?: string): CallResult {
+  const explanation = value.reason ? t('error-' + value.reason)
+    : value.outcome === 'unverified' || value.outcome === 'unknown' ? t('feedback-detail-' + value.outcome) : undefined;
+  const status = value.outcome === 'unverified' && value.reason === 'STORAGE_FORMAT_ACCEPTED'
+    ? 'acknowledged' : value.outcome;
+  return {
+    status, detail: detail ?? explanation, correlationId: value.correlationId, bridgeCorrelationId: value.bridgeCorrelationId,
+    verificationFailed: status === 'unverified' && !!value.reason
+  };
+}
 
 export const operationId = () => crypto.randomUUID();

@@ -1,6 +1,7 @@
 <script lang="ts">
+  import RequestFeedback from './RequestFeedback.svelte';
   import { onDestroy, onMount, untrack } from 'svelte';
-  import { api, errorText, operationId, outcomeText, t, UiError, type Outcome } from './api.js';
+  import { api, apiResponse, errorFeedback, operationId, outcomeFeedback, t, UiError, type Outcome, type Feedback } from './api.js';
   import { formatLocalTime } from './dates.js';
   import type { Camera, CameraDetail } from './models.js';
   import { defaultPresetPreferences, orderedPresets, type Preset, type PresetPreferences } from '../../shared/presets.js';
@@ -18,7 +19,7 @@
   const ordered = $derived(orderedPresets(presets, preferences.order));
   const presetChanged = () => window.dispatchEvent(new CustomEvent('camera-presets', { detail: camera.id }));
   const reloadPresets = () => ptzAction({op:'list_presets'}).then(result => {
-    if (result.outcome !== 'confirmed') message = outcomeText(result);
+    if (result.outcome !== 'confirmed') message = outcomeFeedback(result);
   }).catch(report);
   onMount(() => {
     const changed = (event: Event) => {
@@ -41,11 +42,12 @@
   const savePreferences = async () => {
     busy = true;
     try {
-      preferences = await api<PresetPreferences>({path:base+'/ptz/preferences',method:'PUT',csrf,body:preferences});
-      message = t('preset-options-saved'); error = ''; presetChanged();
+      const { data, correlationId } = await apiResponse<PresetPreferences>({path:base+'/ptz/preferences',method:'PUT',csrf,body:preferences});
+      preferences = data;
+      message = { status: 'confirmed', correlationId, detail: t('preset-options-saved') }; error = ''; presetChanged();
     } catch (err) { report(err); } finally { busy = false; }
   };
-  let message = $state(''), error = $state(''), busy = $state(false);
+  let message = $state<Feedback>(''), error = $state<Feedback>(''), busy = $state(false);
   let destroyed = false, reconcileError = false;
   let readGeneration = 0, presetGeneration = 0, positionWatch = 0;
   let recovering = $state(false), recoveryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -64,7 +66,7 @@
       if (action.op === 'status' && generation === readGeneration && result.outcome === 'confirmed') {
         scheduleRecovery(result.data.retryAfterMs ?? 0);
         if (!recovering && reconcileError && error) {
-          error = ''; reconcileError = false; message = t('ptz-ready-after-check');
+          error = ''; reconcileError = false; message = outcomeFeedback(result, t('ptz-ready-after-check'));
         }
       }
       const pos = result.data.position;
@@ -75,14 +77,14 @@
   const readPosition = async () => {
     if (ptz?.read && !destroyed) {
       const result = await ptzAction({op:'status'});
-      if (result.outcome !== 'confirmed') error = outcomeText(result);
+      if (result.outcome !== 'confirmed') error = outcomeFeedback(result);
       return result.data?.position;
     }
   };
   const report = (value: unknown) => {
     if (destroyed) return;
     reconcileError = value instanceof UiError && value.reason === 'RECONCILE_REQUIRED';
-    error = errorText(value);
+    error = errorFeedback(value);
   };
   const observePosition = () => readPosition().catch(report);
   function scheduleRecovery(delay:number) {
@@ -120,11 +122,11 @@
     busy = true; message = ''; error = '';
     try {
       const result = await ptzAction(command);
-      message = command.op === 'save_preset' && result.outcome === 'confirmed' ? t('preset-saved',{id:String(command.preset_id)}) : outcomeText(result);
+      message = outcomeFeedback(result, command.op === 'save_preset' && result.outcome === 'confirmed' ? t('preset-saved',{id:String(command.preset_id)}) : undefined);
       if (result.outcome === 'unverified' && (command.op === 'save_preset' || command.op === 'delete_preset')) presetChanged();
       if (result.outcome === 'confirmed' && (command.op === 'save_preset' || command.op === 'delete_preset')) {
         if (command.op === 'save_preset') preset = Number(command.preset_id);
-        else { preset = undefined; message = t('preset-deleted',{id:Number(command.preset_id)}); }
+        else { preset = undefined; message = outcomeFeedback(result, t('preset-deleted',{id:Number(command.preset_id)})); }
         presetChanged();
       }
     } catch (err) { report(err); }
@@ -153,7 +155,7 @@
     if (stopping) return stopping;
     if (!movement && !force) return Promise.resolve();
     stopping = ptzAction({op:'stop'}, operationId(), movement).then(result => {
-      if (result.outcome === 'unknown' || result.outcome === 'rejected') message = outcomeText(result);
+      if (result.outcome === 'unknown' || result.outcome === 'rejected') message = outcomeFeedback(result);
     }).catch(report).finally(() => { stopping = undefined; });
     return stopping;
   };
@@ -168,11 +170,11 @@
         movement = operationId();
         const result = await ptzAction({op:'move', direction, duration_ms:ms, speed:ptz?.speed ? speed : undefined}, movement);
         if (result.data?.startAcknowledged === false && !result.data.interrupted) {
-          message = t('ptz-start-unconfirmed') + (result.bridgeCorrelationId ? ' · '+t('correlation')+' '+result.bridgeCorrelationId : '');
+          message = { ...outcomeFeedback(result, t('ptz-start-unconfirmed')), status: 'failed' };
           break;
         }
-        if (result.outcome !== 'confirmed' && result.outcome !== 'unverified') { message = outcomeText(result); break; }
-        message = outcomeText(result);
+        if (result.outcome !== 'confirmed' && result.outcome !== 'unverified') { message = outcomeFeedback(result); break; }
+        message = outcomeFeedback(result);
         if (!hold) {
           if (!result.data?.stopped) await wait(Math.max(0,ms - (performance.now()-start)));
           break;
@@ -329,7 +331,7 @@
     {#if ptz.supported}
       <div class="ptz-feedback" role="status" aria-label={t('ptz-command-status')} aria-atomic="true">
         <strong>{t('ptz-command-status')}</strong>
-        <span class:error={!!error}>{error || message || t('ptz-no-command')}</span>
+        <span class:error={!!error}><RequestFeedback value={error || message || t('ptz-no-command')} failed={!!error} /></span>
         {#if recovering}<span> {t('ptz-recovering')}</span>{/if}
       </div>
     {/if}

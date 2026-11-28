@@ -1,3 +1,6 @@
+export const accountRoles = ['viewer', 'user', 'admin'] as const;
+export type AccountRole = typeof accountRoles[number];
+
 export const aiClasses = ['person', 'vehicle', 'pet', 'face', 'package'] as const;
 export type AiClass = typeof aiClasses[number];
 export const recordingKinds = ['continuous', 'motion', 'person', 'vehicle', 'pet', 'face', 'package', 'doorbell'] as const;
@@ -15,6 +18,9 @@ export const permissions = [
   'settings.recording_schedule.read', 'settings.recording_schedule.write', 'settings.time_lapse.read', 'settings.time_lapse.write', 'settings.network.read', 'settings.network.write', 'settings.clock.read', 'settings.clock.write', 'settings.encoding.read', 'settings.encoding.write', 'alerts.read', 'alerts.write', 'device.rotate'
 ] as const;
 export type Permission = typeof permissions[number];
+export const viewerPermissions: readonly Permission[] = permissions.filter(permission => (
+  ['view', 'events', 'media.live', 'capture', 'recordings.view', 'recordings.export'].includes(permission) || permission.endsWith('.read')
+));
 
 const viewer: Permission[] = ['view', 'events', 'media.live'];
 const operator: Permission[] = [

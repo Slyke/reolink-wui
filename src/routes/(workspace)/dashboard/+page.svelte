@@ -1,8 +1,9 @@
 <script lang="ts">
+  import RequestFeedback from '$lib/RequestFeedback.svelte';
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { afterNavigate, goto } from '$app/navigation';
-  import { api, errorText, t, UiError, url } from '$lib/api.js';
+  import { api, errorFeedback, t, UiError, url, type Feedback } from '$lib/api.js';
   import { currentCameraId, cameraStatus, type Camera } from '$lib/models.js';
   import { useWorkspace } from '$lib/workspace.js';
   import { matchesPreviewAlert, type LiveStream } from '../../../../shared/playback.js';
@@ -14,7 +15,7 @@
   let inventory = $state<InventoryState>();
   let busy = $state(false);
   let loading = $state(true);
-  let error = $state('');
+  let error = $state<Feedback>('');
   let pushConnected = $state(false);
   let previewTags = $state<Record<string,string>>({});
   let frameRequests = $state<Record<string, number>>({});
@@ -51,7 +52,7 @@
       error = '';
     } catch (err) {
       cameras = [];
-      error = errorText(err);
+      error = errorFeedback(err);
       if (err instanceof UiError && err.reason === 'NOT_AUTHENTICATED') await workspace.refreshSession();
     } finally {
       busy = false;
@@ -104,7 +105,7 @@
   <p class="notice" role="status">{t('live-link-unavailable')}</p>
 {/if}
 {#if error}
-  <p class="error" role="alert">{error}</p>
+  <p class="error" role="alert"><RequestFeedback value={error} failed /></p>
 {:else if loading}
   <p role="status">{t('loading')}</p>
 {:else if cameras.length}

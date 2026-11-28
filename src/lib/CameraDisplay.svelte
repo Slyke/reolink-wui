@@ -1,12 +1,13 @@
 <script lang="ts">
+  import RequestFeedback from './RequestFeedback.svelte';
   import SettingsDisclosure from './SettingsDisclosure.svelte';
-  import { api, errorText, operationId, outcomeText, t, type Outcome } from './api.js';
+  import { api, errorFeedback, operationId, outcomeFeedback, t, type Outcome, type Feedback } from './api.js';
   import { dateFormats, isDisplayName, type DisplayFields } from '../../shared/display.js';
 
   let { base, csrf, available, writable, onrename }: {
     base: string; csrf: string; available: boolean; writable: boolean; onrename: () => void
   } = $props();
-  let expanded = $state(false), busy = $state(false), error = $state(''), message = $state('');
+  let expanded = $state(false), busy = $state(false), error = $state<Feedback>(''), message = $state<Feedback>('');
   let saved = $state<DisplayFields>(), draft = $state<DisplayFields>({});
   let custom = $state({name:false,time:false});
   const fieldLabels: Record<keyof DisplayFields, string> = {
@@ -33,7 +34,7 @@
     try {
       const data = await api<{fields:DisplayFields}>({path:base+'/display'});
       saved = data.fields; draft = {...data.fields}; custom = {name:false,time:false};
-    } catch (err) { error = errorText(err); }
+    } catch (err) { error = errorFeedback(err); }
     finally { busy = false; }
   }
   const edits = (general:boolean) => Object.fromEntries(Object.entries(draft).filter(([key,value]) =>
@@ -49,7 +50,7 @@
       if (result.outcome === 'confirmed') {
         saved = {...saved,...result.data}; draft = {...draft,...result.data};
         if ('deviceName' in fields) onrename();
-        message = outcomeText(result);
+        message = outcomeFeedback(result);
       } else if (result.reason === 'CAMERA_DISPLAY_REJECTED') {
         const labels = [...new Set(Object.entries(fields).map(([key, value]) => {
           const label = t(fieldLabels[key as keyof DisplayFields]);
@@ -57,9 +58,9 @@
         }))];
         const detail = t('osd-rejected-fields', {fields:labels.join(', ')});
         const status = result.cameraStatus === undefined ? '' : ' ' + t('osd-camera-status', {status:result.cameraStatus});
-        error = outcomeText(result, detail + status);
-      } else error = outcomeText(result);
-    } catch (err) { error = errorText(err); }
+        error = outcomeFeedback(result, detail + status);
+      } else error = outcomeFeedback(result);
+    } catch (err) { error = errorFeedback(err); }
     finally { busy = false; }
   }
 </script>
@@ -111,8 +112,8 @@
             </form>
           {:else if !Object.keys(saved).length}<p class="muted">{t('osd-unsupported')}</p>{/if}
         {/if}
-        {#if error}<p class="error" role="alert">{error}</p>{/if}
-        {#if message}<p role="status">{message}</p>{/if}
+        {#if error}<p class="error" role="alert"><RequestFeedback value={error} failed /></p>{/if}
+        {#if message}<p role="status"><RequestFeedback value={message} /></p>{/if}
         <div class="row"><button type="button" onclick={refresh} disabled={busy}>{t('osd-reload')}</button></div>
       {/if}
     </div>

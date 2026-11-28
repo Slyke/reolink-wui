@@ -1,6 +1,7 @@
 <script lang="ts">
+  import RequestFeedback from './RequestFeedback.svelte';
   import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte';
-  import { api, errorText, fetchPreview, operationId, outcomeText, t, UiError, url, type Outcome } from './api.js';
+  import { api, errorFeedback, fetchPreview, operationId, outcomeFeedback, t, UiError, url, type Outcome, type Feedback } from './api.js';
   import PushToTalk from './PushToTalk.svelte';
   import CameraPtz from './CameraPtz.svelte';
   import CameraPresetShortcuts from './CameraPresetShortcuts.svelte';
@@ -27,12 +28,13 @@
   let expanded = $state(false);
   let image = $state('');
   let failed = $state(false);
+  let previewError = $state<Feedback>();
   let previewLoaded = $state(false);
   const presetAllowed = $derived(compact && (camera.capabilities.presetSnapshot ?? camera.capabilities.capture)
     && camera.capabilities.ptz?.read && camera.capabilities.ptz.write && camera.capabilities.ptz.presets);
   let presetFrame = $state(false);
-  let tileNotice = $state({ text: '', failed: false });
-  const showNotice = (text: string, failed: boolean) => { tileNotice = { text, failed }; };
+  let tileNotice = $state<{ text: Feedback; failed: boolean }>({ text: '', failed: false });
+  const showNotice = (text: Feedback, failed: boolean) => { tileNotice = { text, failed }; };
   let setPresetFrame: ((frame: Blob) => void) | undefined;
   let manualFrameRequest = $state(0);
   let previousRequest: number | undefined;
@@ -59,7 +61,7 @@
   let playback = $state('');
   let playing = $state(false);
   let liveBusy = $state(false);
-  let liveMessage = $state('');
+  let liveMessage = $state<Feedback>('');
   let playbackTimer: ReturnType<typeof setTimeout> | undefined;
   let playbackSequence = 0;
 
@@ -92,7 +94,7 @@
     if (path !== playback) return;
     const receivedFrame = playing;
     void stopLive();
-    liveMessage = t(receivedFrame ? 'live-ended' : 'live-display');
+    liveMessage = receivedFrame ? t('live-ended') : { status: 'failed', detail: t('live-display') };
   };
   const startLive = async () => {
     if (!expanded || !canStream) return;
@@ -115,9 +117,9 @@
         playback = path;
         const expiresIn = Date.parse(value.data.expiresAt) - Date.now();
         playbackTimer = setTimeout(() => failLive({ path }), Math.max(0, expiresIn));
-      } else liveMessage = outcomeText(value);
+      } else liveMessage = outcomeFeedback(value);
     } catch (error) {
-      if (sequence === playbackSequence) liveMessage = errorText(error);
+      if (sequence === playbackSequence) liveMessage = errorFeedback(error);
     } finally {
       if (sequence === playbackSequence) liveBusy = false;
     }
@@ -271,6 +273,7 @@
       image = URL.createObjectURL(frame);
       if (previous) URL.revokeObjectURL(previous);
       failed = false;
+      previewError = undefined;
       presetFrame = true;
       finishedAt = performance.now();
       schedule();
@@ -308,10 +311,12 @@
           etag = next.etag;
           if (previewTag === next.etag) pending = false;
           failed = false;
+          previewError = undefined;
         }
       } catch (error) {
         if (!stopped && enabled && !request.signal.aborted) {
           failed = true;
+          previewError = errorFeedback(error);
           pending = true;
           if (error instanceof UiError && ['ACCESS_DENIED', 'NOT_AUTHENTICATED', 'CAMERA_UNKNOWN'].includes(error.reason)) clear();
         }
@@ -376,9 +381,11 @@
       <img src={image} alt={t('preview-alt', { camera: name })}
         onload={() => { previewLoaded = true; }}
         onerror={() => { failed = true; previewLoaded = false; }} />
-      {#if failed}<small class="preview-notice">{t('preview-stale')}</small>{/if}
+      {#if failed}<small class="preview-notice"><RequestFeedback value={previewError ?? t('preview-stale')} context={previewError ? t('preview-stale') : undefined} failed /></small>{/if}
+    {:else if enabled && failed}
+      <p><RequestFeedback value={previewError ?? t('preview-offline')} context={previewError ? t('preview-offline') : undefined} failed /></p>
     {:else}
-      <p>{t(enabled ? (failed ? 'preview-offline' : 'preview-waiting') :
+      <p>{t(enabled ? 'preview-waiting' :
         camera.capabilities.previewState === 'unconfigured' ? 'preview-unconfigured' :
         camera.capabilities.previewState === 'denied' ? 'preview-denied' :
         camera.capabilities.previewState === 'offline' ? 'preview-bridge-offline' :
@@ -443,7 +450,7 @@
     <div class="live-preview-target" bind:this={panel} use:expandOnDoublePress>{@render preview()}</div>
     {#if presetAllowed && tileNotice.text}
       <div class="tile-notice">
-        <span class:error={tileNotice.failed} role={tileNotice.failed ? 'alert' : 'status'}>{tileNotice.text}</span>
+        <span class:error={tileNotice.failed} role={tileNotice.failed ? 'alert' : 'status'}><RequestFeedback value={tileNotice.text} failed={tileNotice.failed} /></span>
         {#if tileNotice.failed}<button type="button" aria-label={t('close')} onclick={() => showNotice('', false)}>×</button>{/if}
       </div>
     {/if}
@@ -509,7 +516,7 @@
               {#key camera.id}<PushToTalk {base} {csrf} />{/key}
             {/if}
           </div></div>
-          {#if liveMessage}<p role="status" class="notice">{liveMessage}</p>{/if}
+          {#if liveMessage}<p role="status" class="notice"><RequestFeedback value={liveMessage} /></p>{/if}
           {@render guidance()}
         </div>
         {#if showPtz}<CameraPtz {camera} {csrf} onmovement={refreshAfterPtz} />{/if}

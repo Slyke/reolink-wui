@@ -2,6 +2,7 @@
   import { t } from '$lib/api.js';
   import ExternalIdentityFields from '$lib/ExternalIdentityFields.svelte';
   import type { Account } from '$lib/models.js';
+  import { accountRoles, type AccountRole } from '../../../../../../shared/access.js';
   import { useAdministration, useWorkspace } from '$lib/workspace.js';
   import type { AccountType, ExternalType, GroupPolicy } from '../../../../../../shared/sign-in.js';
 
@@ -12,10 +13,11 @@
   let label = $state(''), username = $state(''), password = $state(''), subject = $state('');
   let createType = $state<ExternalType>();
   let editing = $state(''), method = $state<AccountType>('local');
+  let roles = $state<Record<string, AccountRole>>({});
   let linkSubject = $state(''), linkUsername = $state(''), linkPassword = $state('');
   let groups = $state(admin.current().oidcGroups?.requiredGroups.join('\n') ?? '');
   let match = $state<GroupPolicy['requiredGroupsMode']>(admin.current().oidcGroups?.requiredGroupsMode ?? 'any');
-  const requiredGroups = $derived(groups.split('\n').map(group => group.trim()).filter(Boolean));
+  const requiredGroups = $derived(groups.split(/\s+/).filter(Boolean));
   const groupChanged = $derived(data.oidcGroups && (match !== data.oidcGroups.requiredGroupsMode ||
     JSON.stringify(requiredGroups) !== JSON.stringify(data.oidcGroups.requiredGroups)));
 
@@ -44,6 +46,13 @@
       if (linked) edit();
     } finally { linkPassword = ''; }
   };
+  const saveRole = async ({ account }: { account: Account }) => {
+    const role = roles[account.id] ?? account.role;
+    if (role === account.role || !confirm(t('account-role-confirm', { name: account.label, role: t('account-role-' + role) }))) return;
+    if (await admin.mutate({ suffix: '/accounts/' + account.id + '/role', method: 'PUT', body: { role, confirmation: true } })) {
+      delete roles[account.id];
+    }
+  };
   const toggle = (item: Account) => {
     if (item.enabled && !confirm(t('confirm-disable'))) return;
     void admin.mutate({ suffix: '/accounts/' + item.id, method: 'PATCH', body: { enabled: !item.enabled, confirmation: true } });
@@ -66,7 +75,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll the table horizontally.) -->
   <div class="table-scroll table-surface" role="region" aria-labelledby="accounts-title" tabindex="0">
     <table class="status-table">
-      <thead><tr><th scope="col">{t('account')}</th><th scope="col">{t('sign-in-type')}</th><th scope="col">{t('camera-user-actions')}</th></tr></thead>
+      <thead><tr><th scope="col">{t('account')}</th><th scope="col">{t('sign-in-type')}</th><th scope="col">{t('account-role')}</th><th scope="col">{t('camera-user-actions')}</th></tr></thead>
       <tbody>{#each data.accounts as item (item.id)}
         <tr>
           <th scope="row" class="wrap">{item.label}
@@ -75,16 +84,28 @@
             {#if !item.enabled}<small class="pill">{t('disabled')}</small>{/if}
           </th>
           <td>{item.types.map(type => t('type-' + type)).join(', ')}</td>
+          <td>
+            <form class="row" onsubmit={event => { event.preventDefault(); void saveRole({ account: item }); }}>
+              <select aria-label={t('account-role-for', { name: item.label })} value={roles[item.id] ?? item.role}
+                disabled={admin.busy() || !item.enabled || item.id === workspace.current().user.id}
+                onchange={event => { roles[item.id] = event.currentTarget.value as AccountRole; }}>
+                {#each accountRoles as role}<option value={role}>{t('account-role-' + role)}</option>{/each}
+              </select>
+              <button disabled={admin.busy() || !item.enabled || item.id === workspace.current().user.id || (roles[item.id] ?? item.role) === item.role}>{t('account-role-save')}</button>
+            </form>
+          </td>
           <td><div class="row">
             {#if available(item).length}<button disabled={admin.busy()} onclick={() => edit(item)}>{t('account-add-method')}</button>{/if}
             {#if item.id !== workspace.current().user.id}
-              {#if !item.admin}<button disabled={admin.busy()} onclick={() => toggle(item)}>{t(item.enabled ? 'account-disable' : 'account-enable')}</button>{/if}
+              {#if !item.admin}
+                <button disabled={admin.busy()} onclick={() => toggle(item)}>{t(item.enabled ? 'account-disable' : 'account-enable')}</button>
+              {/if}
               <button class="danger" disabled={admin.busy()} onclick={() => remove(item)}>{t('account-delete')}</button>
             {/if}
           </div></td>
         </tr>
         {#if editing === item.id}
-          <tr><td colspan="3"><form class="stack" onsubmit={event => { event.preventDefault(); void link(); }}>
+          <tr><td colspan="4"><form class="stack" onsubmit={event => { event.preventDefault(); void link(); }}>
             <fieldset class="stack"><legend>{t('account-method-for', { name: item.label })}</legend>
               <div class="form-grid">
                 <label>{t('sign-in-type')}<select bind:value={method}>{#each available(item) as type}<option value={type}>{t('type-' + type)}</option>{/each}</select></label>

@@ -29,7 +29,7 @@ export async function classifyLegacyIdentities(query: Sql['query'], config: Conf
 
 export async function linkedAccount(query: Sql['query'], identity: ExternalIdentity) {
   const [account] = await query<Account>(
-    'SELECT a.id,a.label,a.admin,a.enabled FROM accounts a JOIN identities i ON i.account_id=a.id WHERE i.kind=$1 AND i.issuer=$2 AND i.subject=$3',
+    'SELECT a.id,a.label,a.admin,a.viewer,a.enabled FROM accounts a JOIN identities i ON i.account_id=a.id WHERE i.kind=$1 AND i.issuer=$2 AND i.subject=$3',
     identity.kind, identity.issuer, identity.subject);
   return account;
 }
@@ -47,7 +47,7 @@ export async function firstLoginAccount(query: Sql['query'], identity: ExternalI
     if (!existing.enabled) throw new Failure('ACCESS_DENIED', 403);
     return existing;
   }
-  const account = { id: randomUUID(), label, enabled: 1, admin: 0 };
+  const account = { id: randomUUID(), label, enabled: 1, admin: 0, viewer: 0 };
   await query('INSERT INTO accounts(id,label,enabled,admin) VALUES ($1,$2,1,0)', account.id, label);
   await linkIdentity(query, identity, account.id);
   await audit({ query, actor: account.id, resource: account.id, action: 'account.first-login', outcome: 'confirmed', correlation });

@@ -32,6 +32,26 @@ const expectHover = async (page, button) => {
   await expect.poll(background).not.toBe(resting);
 };
 
+async function checkReference(page,feedback,failed,hasDetail=failed) {
+  const icon = feedback.getByRole('button',{name:'Reference',exact:true});
+  await expect(icon).toBeVisible();
+  const [labelColor,iconColor,order] = await feedback.evaluate(el => [
+    getComputedStyle(el.querySelector('strong')).color,
+    getComputedStyle(el.querySelector('.info-button')).color,
+    [...el.children].map(child => child.tagName === 'STRONG' ? 'label' : child.className)
+  ]);
+  expect(order).toEqual(hasDetail ? ['label','info-tip','request-detail'] : ['label','info-tip']);
+  expect(labelColor).toMatch(failed ? /^rgb\((172, 32, 54|255, 133, 140)\)$/ : /^rgb\((20, 103, 55|104, 230, 155)\)$/);
+  if (failed) expect(iconColor).toBe(labelColor);
+  else expect(iconColor).toMatch(/^rgb\((23, 79, 166|121, 198, 255)\)$/);
+  await icon.focus();
+  const tip = feedback.getByRole('tooltip');
+  await expect(tip).toBeVisible();
+  await expect(tip).toContainText(/[a-f0-9-]{36}/i);
+  await page.keyboard.press('Escape');
+  await expect(tip).toBeHidden();
+}
+
 async function checkFastTimelineDrag(page,cdp,rail,datePicker,mode) {
   const date = '2026-11-15';
   const hours = [6,8,10,12,14,16];
@@ -39,7 +59,7 @@ async function checkFastTimelineDrag(page,cdp,rail,datePicker,mode) {
   const image = page.locator('.timeline-hover img');
   const gallery = u => u.pathname.endsWith('/time-lapse/photos') && u.searchParams.get('date')===date;
   const thumbnail = u => u.pathname.includes('/time-lapse/photos/') && u.pathname.endsWith('/preview') && u.searchParams.get('date')===date;
-  const held = Promise.withResolvers();
+  const held = Promise.withResolvers(), firstFrame = Promise.withResolvers();
   const requests = [], finished = [];
   const busyPhoto = mode === 'proxy' ? photos[2].id : undefined;
   let active = 0, peak = 0;
@@ -50,7 +70,7 @@ async function checkFastTimelineDrag(page,cdp,rail,datePicker,mode) {
     requests.push(id);
     peak = Math.max(peak,++active);
     try {
-      await held.promise;
+      await (id === photos[0].id ? firstFrame.promise : held.promise);
       if (temporarilyBusy) { await route.fulfill({status:503,body:''}); return; }
       await route.fulfill({contentType:'image/jpeg',body:jpeg});
       finished.push(id);
@@ -75,6 +95,23 @@ async function checkFastTimelineDrag(page,cdp,rail,datePicker,mode) {
       await page.mouse.move(0,0);
     }
     await expect.poll(()=>requests.length).toBe(2);
+    firstFrame.resolve();
+    await expect.poll(()=>finished).toContain(photos[0].id);
+    // Reverse over a photo whose request is still queued. The first decoded photo
+    // stays visible at its actual time until the requested image becomes available.
+    for (const hour of [hours[2],hours[1],hours.at(-1)]) {
+      const point = at(hour);
+      if (mode === 'browser') {
+        await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
+        await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      } else {
+        await page.mouse.move(point.x,point.y);
+      }
+      await expect(page.locator('.timeline-hover time')).toHaveText(String(hour).padStart(2,'0')+':00:00');
+      await expect(image).toBeVisible();
+      await expect(page.locator('.timeline-hover .preview-earlier')).toHaveText('Preview from 06:00:00');
+      await expect(page.locator('.timeline-hover')).not.toContainText('Loading');
+    }
     held.resolve();
     await expect.poll(()=>new Set(finished).size).toBe(photos.length);
     expect(peak).toBe(2);
@@ -92,6 +129,7 @@ async function checkFastTimelineDrag(page,cdp,rail,datePicker,mode) {
     if (busyPhoto) expectedRequests.push(busyPhoto);
     expect(requests.toSorted()).toEqual(expectedRequests.toSorted());
   } finally {
+    firstFrame.resolve();
     held.resolve();
     await page.unroute(gallery);
     await page.unroute(thumbnail);
@@ -140,9 +178,9 @@ for (const mode of ['browser','proxy']) {
       await app.listen({ host:'127.0.0.1',port:apiPort });
       const account = uuid();
       const viewer = uuid();
-      await runtime.sql.query('INSERT INTO accounts VALUES ($1,$2,$3,$4,1,1)',
+      await runtime.sql.query('INSERT INTO accounts(id,label,username,password_hash,admin,enabled) VALUES ($1,$2,$3,$4,1,1)',
         account,'Test operator','fixture-user',await passwordHash({ password:localPassword }));
-      await runtime.sql.query('INSERT INTO accounts VALUES ($1,$2,$3,$4,0,1)',
+      await runtime.sql.query('INSERT INTO accounts(id,label,username,password_hash,admin,enabled) VALUES ($1,$2,$3,$4,0,1)',
         viewer,'Test viewer','fixture-viewer',await passwordHash({ password:localPassword }));
       const [camera] = await runtime.sql.query('SELECT id FROM cameras WHERE remote_id=$1','alpha');
       await runtime.sql.query('INSERT INTO grants VALUES ($1,$2,$3)',viewer,camera.id,JSON.stringify(['view','events','media.live']));
@@ -483,7 +521,7 @@ for (const mode of ['browser','proxy']) {
       const afterTimeout = ptzRequest('status');
       await pan.click(); await afterTimeout;
       await expect(statusBox).toContainText('Stop confirmed.');
-      await expect(statusBox).toContainText('Reference');
+      await expect(statusBox.getByRole('button',{name:'Reference',exact:true})).toBeVisible();
       expect(await geometry()).toEqual(atRest);
       const prior = bridge.requests.length;
       const tapRead = ptzRequest('status');
@@ -816,7 +854,9 @@ for (const mode of ['browser','proxy']) {
       await expect(sourceForm.getByRole('listitem').nth(1)).toContainText('MQTT');
       await page.getByRole('button',{name:'Refresh inventory'}).click();
       await expect(page.locator('time')).toHaveText(/^Refreshed at \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
-      await expect(page.getByText('Confirmed',{exact:true})).toHaveCount(0);
+      const confirmed = page.locator('.request-feedback[data-outcome="confirmed"]');
+      await expect(confirmed.locator('strong')).toHaveText('Confirmed');
+      await checkReference(page,confirmed,false);
       const connectionPanel=page.getByRole('region',{name:'Bridge connections',exact:true});
       await connectionPanel.getByRole('button',{name:'Add bridge',exact:true}).click();
       const connectionForm=page.getByRole('form',{name:'Bridge connection settings'});
@@ -1049,7 +1089,10 @@ for (const mode of ['browser','proxy']) {
       const rejection = display.getByRole('alert');
       await expect(rejection).toContainText('Show Reolink watermark (Off)');
       await expect(rejection).toContainText('Draw a background behind the text (On)');
-      await expect(rejection).toHaveText(/Camera status 403\. · Reference [a-f0-9-]{36}$/);
+      const rejected = rejection.locator('.request-feedback');
+      await expect(rejected.locator('strong')).toHaveText('Rejected');
+      await expect(rejected.locator('.request-detail')).toContainText('Camera status 403.');
+      await checkReference(page,rejected,true);
       await display.getByLabel('Camera name position',{exact:true}).selectOption('bottom-left');
       await display.getByRole('button',{name:'Save overlay settings'}).click();
       await expect(display.getByRole('status')).toContainText('Confirmed');
@@ -1373,9 +1416,14 @@ for (const mode of ['browser','proxy']) {
       await expect(previewImage).not.toHaveAttribute('src',beforePresetFrame);
       await expect(presetTile.locator('img')).toHaveCount(1);
       expect((await presetTile.boundingBox()).height).toBe(beforeTileHeight);
-      await page.route('**/ptz/preset-snapshot',route=>route.fulfill({status:200,json:{id:uuid(),outcome:'unverified',reason:'PTZ_ARRIVAL_UNVERIFIED'}}),{times:1});
+      const wuiRef=uuid(), bridgeRef=uuid();
+      await page.route('**/ptz/preset-snapshot',route=>route.fulfill({status:200,headers:{'x-correlation-id':wuiRef},
+        json:{id:uuid(),outcome:'unverified',reason:'PTZ_ARRIVAL_UNVERIFIED',bridgeCorrelationId:bridgeRef}}),{times:1});
       await presetKeys.getByRole('button',{name:/Go to preset 2/}).click();
-      await expect(presetTile.getByRole('alert')).toBeVisible();
+      const arrival=presetTile.getByRole('alert').locator('.request-feedback');
+      await expect(arrival.locator('strong')).toHaveText('Acknowledged');
+      await checkReference(page,arrival,true);
+      await expect(arrival.locator('.info-popover')).toHaveText('WUI · '+wuiRef+'\nBridge · '+bridgeRef);
       expect((await presetTile.boundingBox()).height).toBe(beforeTileHeight);
       await presetTile.getByRole('button',{name:'Close',exact:true}).click();
       await expect(presetTile.getByRole('alert')).toHaveCount(0);
@@ -1442,8 +1490,16 @@ for (const mode of ['browser','proxy']) {
       await orientationPanel.getByRole('button',{name:'Rotate counterclockwise',exact:true}).click();
       await expect(orientationPanel.getByText('0°',{exact:true})).toBeVisible();
       bridge.setStorageFailure({status:422,key:'API_SETTING_READ_FAILED'});
-      await page.goto(publicOrigin+'/recordings?camera='+camera.id);
-      await expect(page.getByRole('heading',{name:'SD card and storage'})).toBeVisible();
+      const releaseStorage = Promise.withResolvers();
+      await page.route('**'+prefix+'/v1/cameras/*/storage?format=false',async route=>{
+        await releaseStorage.promise;
+        await route.continue();
+      },{times:1});
+      try {
+        await page.goto(publicOrigin+'/recordings?camera='+camera.id);
+        await expect(page.getByRole('heading',{name:'SD card and storage'})).toBeVisible();
+        await expect(page.locator('.recording-grid .recording-card')).toHaveCount(3);
+      } finally { releaseStorage.resolve(); }
       const storagePanel=page.getByRole('region',{name:'SD card and storage'});
       await expect(storagePanel.getByRole('alert')).toContainText('The bridge could not read this camera’s storage details.');
       const inputDate=page.getByLabel('Date', { exact: true });
@@ -1507,9 +1563,23 @@ for (const mode of ['browser','proxy']) {
         expect(writes).toHaveLength(0);
         settingsTab.once('dialog',dialog=>dialog.accept());
         await formatCard.click();
-        await expect(cardSettings.getByRole('status')).toContainText('The camera accepted the format request');
+        const accepted = cardSettings.getByRole('status').locator('.request-feedback');
+        await expect(accepted.locator('strong')).toHaveText('Acknowledged');
+        await expect(accepted.locator('.request-detail')).toContainText('The camera accepted the format request');
+        await checkReference(settingsTab,accepted,false,true);
         expect(writes).toHaveLength(1);
         expect(writes[0]).toMatchObject({slot:0,confirm:true,source:'a'.repeat(64)});
+
+        await cardSettings.getByRole('button',{name:'Refresh storage'}).click();
+        await expect(formatCard).toBeEnabled();
+        await settingsTab.route('**/storage/format',route=>route.fulfill({status:409,json:{
+          id:uuid(),outcome:'rejected',reason:'COMMAND_REJECTED',correlationId:uuid()
+        }}),{times:1});
+        settingsTab.once('dialog',dialog=>dialog.accept());
+        await formatCard.click();
+        const rejectedFormat = cardSettings.getByRole('alert').locator('.request-feedback');
+        await expect(rejectedFormat.locator('strong')).toHaveText('Rejected');
+        await checkReference(settingsTab,rejectedFormat,true);
       } finally {await settingsTab.close();}
       await expect(inputDate).toHaveValue('2026-11-16');
       const sort = page.getByLabel('Sort by time',{exact:true});
@@ -1846,6 +1916,7 @@ for (const mode of ['browser','proxy']) {
       await expect(bubble.locator('time')).toHaveText('09:15:00');
       const touchPhoto=bubble.locator('img');
       await expect(touchPhoto).toBeVisible();
+      await expect(bubble.locator('.preview-earlier')).toHaveCount(0);
       const morningUrl=await touchPhoto.getAttribute('src');
       await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[pointAtHour(12.75)]});
       await expect(touchPhoto).toBeVisible();

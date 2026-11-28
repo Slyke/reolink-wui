@@ -153,7 +153,7 @@ export class Auth {
     const [row] = await this.sql.query<Session & {
       group_policy: string | null; oidc_group_policy: string | null; group_checked: number | string | null; group_token: string | null
     }>(
-      `SELECT a.id,a.label,a.admin,a.enabled,s.expires,s.method,s.issuer,s.subject,s.group_policy,s.group_checked,s.group_token,p.oidc_group_policy
+      `SELECT a.id,a.label,a.admin,a.viewer,a.enabled,s.expires,s.method,s.issuer,s.subject,s.group_policy,s.group_checked,s.group_token,p.oidc_group_policy
        FROM sessions s JOIN accounts a ON s.account_id=a.id CROSS JOIN instance_settings p
        WHERE s.id=$1 AND s.expires>$2 AND a.enabled=1 AND p.id=1
        AND (s.method='local' OR EXISTS (SELECT 1 FROM identities i WHERE i.kind=CASE s.method WHEN 'oidc' THEN 'oauth' ELSE 'headers' END
@@ -231,7 +231,7 @@ export class Auth {
       }
       const identity = login.method === 'local' ? undefined : login.identity;
       const account = login.method === 'local'
-        ? (await query<Account>('SELECT id,label,admin,enabled FROM accounts WHERE id=$1 AND enabled=1', login.account.id))[0]
+        ? (await query<Account>('SELECT id,label,admin,viewer,enabled FROM accounts WHERE id=$1 AND enabled=1', login.account.id))[0]
         : await firstLoginAccount(query, login.identity, login.label, request.id);
       if (!account) throw new Failure('ACCESS_DENIED', 403);
       const oldId = old ? hash({ value: old }) : '';

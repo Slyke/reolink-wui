@@ -1,14 +1,15 @@
 <script lang="ts">
+  import RequestFeedback from '$lib/RequestFeedback.svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { recordingReturnPath } from '../../shared/urls.js';
   import { onMount } from 'svelte';
-  import { api, errorText, t, url } from '$lib/api.js';
+  import { api, errorFeedback, t, url, type Feedback } from '$lib/api.js';
   import type { SessionView } from '$lib/models.js';
 
   let session = $state<SessionView>();
   let loading = $state(true), busy = $state(false);
-  let error = $state('');
+  let error = $state<Feedback>('');
   let username = $state(''), password = $state('');
 
   const returnPath = $derived(recordingReturnPath(page.url.searchParams.get('next'), page.url.origin));
@@ -18,7 +19,7 @@
       session = await api<SessionView>({ path: '/api/v1/session' });
       if (session.user) await goto(destination, { replaceState: true });
     } catch (err) {
-      error = errorText(err);
+      error = errorFeedback(err);
     } finally {
       loading = false;
     }
@@ -31,7 +32,7 @@
       await api({ path: '/api/v1/session/' + method, method: 'POST', body });
       await goto(destination);
     } catch (err) {
-      error = errorText(err);
+      error = errorFeedback(err);
     } finally {
       busy = false;
       password = '';
@@ -49,7 +50,7 @@
 <main class="shell">
   <section class="login panel stack" aria-labelledby="login-title">
     <h1 id="login-title">{t('sign-in')}</h1>
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    {#if error}<p class="error" role="alert"><RequestFeedback value={error} failed /></p>{/if}
     {#if loading}
       <p role="status">{t('loading')}</p>
     {:else if !session?.user}

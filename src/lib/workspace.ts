@@ -1,3 +1,4 @@
+import type { CallResult } from './api.js';
 import { getContext } from 'svelte';
 import type { Permission } from '../../shared/access.js';
 import type { Appearance } from '../../shared/appearance.js';
@@ -35,7 +36,7 @@ export type AdminContext = {
   current: () => AdminData;
   busy: () => boolean;
   refresh: () => Promise<void>;
-  mutate: (options: { suffix: string; body: object; method?: string; announce?: boolean }) => Promise<boolean>;
+  mutate: (options: { suffix: string; body: object; method?: string; onResult?: (result: CallResult) => void }) => Promise<boolean>;
 };
 export const adminKey = Symbol('administration');
 export const useAdministration = () => getContext<AdminContext>(adminKey);

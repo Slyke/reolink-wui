@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from 'svelte';
-  import { api, errorText, operationId, outcomeText, t, type Outcome } from './api.js';
+  import { api, errorFeedback, operationId, outcomeFeedback, t, type Outcome, type Feedback } from './api.js';
   import type { Camera } from './models.js';
   import { orderedPresets, type Preset } from '../../shared/presets.js';
 
   let { camera, csrf, onframe, onnotice }: {
-    camera: Camera; csrf: string; onframe: (frame: Blob) => void; onnotice: (text: string, failed: boolean) => void
+    camera: Camera; csrf: string; onframe: (frame: Blob) => void; onnotice: (text: Feedback, failed: boolean) => void
   } = $props();
   let slots = $state<Preset[]>([]), active = $state<number>(), revision = $state(0), disposed = false;
   const maxShortcuts = 8;
@@ -22,8 +22,8 @@
         if (controller.signal.aborted) return;
         if (result.outcome === 'confirmed') {
           slots = orderedPresets(result.data?.presets ?? [],result.data?.preferences?.order ?? []).slice(0,maxShortcuts);
-        } else { onnotice(outcomeText(result), true); }
-      }).catch(err=>{ if (!controller.signal.aborted) { onnotice(errorText(err), true); } });
+        } else { onnotice(outcomeFeedback(result), true); }
+      }).catch(err=>{ if (!controller.signal.aborted) { onnotice(errorFeedback(err), true); } });
     });
     return () => controller.abort();
   });
@@ -41,8 +41,8 @@
         method:'POST',image:true,csrf,body:{operationId:operationId(),presetId:id}});
       if (disposed) return;
       if (result instanceof Blob) { onframe(result); onnotice('', false); }
-      else onnotice(outcomeText(result), true);
-    } catch (err) { if (!disposed) onnotice(errorText(err), true); }
+      else onnotice(outcomeFeedback(result), true);
+    } catch (err) { if (!disposed) onnotice(errorFeedback(err), true); }
     finally { if (!disposed) active = undefined; }
   };
   onDestroy(()=>{disposed = true; onnotice('', false);});

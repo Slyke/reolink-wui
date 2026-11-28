@@ -6,7 +6,7 @@ import { segment } from '../shared/urls.js';
 import { maxEventRetention } from '../shared/events.js';
 import { palettes, modes, fonts, widths } from '../shared/appearance.js';
 import { minInventoryIntervalSeconds, maxInventoryIntervalSeconds } from '../shared/upstreams.js';
-import { permissions, presets, type Permission } from '../shared/access.js';
+import { accountRoles, permissions, presets, type Permission } from '../shared/access.js';
 import { audit, type CameraRef } from './db.js';
 import { passwordHash, isLocal } from './auth.js';
 import { input, password, shortLabel, username, uuid, type Runtime } from './runtime.js';
@@ -39,7 +39,9 @@ export const adminRoutes = ({ api, path, runtime }: { api: FastifyInstance; path
     await runtime.sync();
     const [cameras, accounts, identities, grants, bridgeRows, settings, group] = await Promise.all([
       runtime.sql.query<CameraRef>('SELECT * FROM cameras ORDER BY bridge_id,remote_id'),
-      runtime.sql.query<{ id: string; label: string; username: string | null; admin: number; enabled: number }>('SELECT id,label,username,admin,enabled FROM accounts ORDER BY label,id'),
+      runtime.sql.query<{ id: string; label: string; username: string | null; admin: number; enabled: number; role: typeof accountRoles[number] }>(
+        "SELECT id,label,username,admin,enabled,CASE WHEN admin=1 THEN 'admin' WHEN viewer=1 THEN 'viewer' ELSE 'user' END AS role FROM accounts ORDER BY label,id"
+      ),
       runtime.sql.query<{ account_id: string; kind: string }>('SELECT DISTINCT account_id,kind FROM identities ORDER BY kind'),
       runtime.sql.query<{ account_id: string; camera_id: string; permissions: string }>('SELECT g.* FROM grants g JOIN accounts a ON a.id=g.account_id WHERE a.admin=0 ORDER BY g.account_id,g.camera_id'),
       runtime.sql.query<{ id: string; refreshed_at: string | null }>('SELECT id,refreshed_at FROM bridges'),
@@ -207,6 +209,29 @@ export const adminRoutes = ({ api, path, runtime }: { api: FastifyInstance; path
           const updated = await query('UPDATE accounts SET username=$1,password_hash=$2 WHERE id=$3 AND username IS NULL RETURNING id',
             data.username, encoded, id);
           if (!updated.length) throw new Failure('OPERATION_CONFLICT', 409);
+        });
+        return { outcome: 'confirmed' };
+      }
+    });
+    return sendOutcome({ reply, value });
+  });
+
+  api.put<{ Params: { id: string } }>(root + '/accounts/:id/role', async (request, reply) => {
+    const { account } = await runtime.admin({ request, mutate: true });
+    const id = input({ schema: uuid, value: request.params.id });
+    if (id === account.id) throw new Failure('ACCESS_DENIED', 403);
+    const data = input({ schema: object({ operationId, role: z.enum(accountRoles), confirmation: z.literal(true) }), value: request.body });
+    const value = await runtime.ops.run({
+      id: data.operationId, actor: account.id, action: 'account.role', resource: id, input: data.role, correlation: request.id,
+      execute: async () => {
+        await runtime.sql.transaction(async query => {
+          const updated = await query(
+            `UPDATE accounts SET admin=$1,viewer=$2 WHERE id=$3 AND enabled=1 AND EXISTS
+              (SELECT 1 FROM accounts actor WHERE actor.id=$4 AND actor.admin=1 AND actor.enabled=1) RETURNING id`,
+            Number(data.role === 'admin'), Number(data.role === 'viewer'), id, account.id
+          );
+          if (!updated.length) throw new Failure('OPERATION_CONFLICT', 409);
+          await query('DELETE FROM sessions WHERE account_id=$1', id);
         });
         return { outcome: 'confirmed' };
       }

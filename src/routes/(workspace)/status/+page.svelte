@@ -1,6 +1,7 @@
 <script lang="ts">
+  import RequestFeedback from '$lib/RequestFeedback.svelte';
   import { onMount } from 'svelte';
-  import { api, errorText, t } from '$lib/api.js';
+  import { api, errorFeedback, t, type Feedback } from '$lib/api.js';
   import { useWorkspace } from '$lib/workspace.js';
   import type { Upstream } from '../../../../shared/upstreams.js';
   import type { PageData } from './$types';
@@ -17,7 +18,7 @@
   let upstreams = $state<Upstream[]>([]);
   let busy = $state(false);
   let loaded = $state(false);
-  let error = $state('');
+  let error = $state<Feedback>('');
 
   const refresh = async () => {
     if (busy) return;
@@ -30,7 +31,7 @@
     } catch (err) {
       apiBuild = null;
       upstreams = [];
-      error = errorText(err);
+      error = errorFeedback(err);
     } finally {
       busy = false;
       loaded = true;
@@ -68,7 +69,7 @@
   <h1>{t('status-page')}</h1>
   <button disabled={busy} onclick={refresh}>{t('refresh')}</button>
 </div>
-{#if error}<p class="error" role="alert">{error}</p>{/if}
+{#if error}<p class="error" role="alert"><RequestFeedback value={error} failed /></p>{/if}
 <section class="panel stack" aria-labelledby="build-title">
   <h2 class="panel-title" id="build-title">{t('build-information')}</h2>
   {#if data.uiBuild.gitSha && apiBuild?.gitSha && data.uiBuild.gitSha !== apiBuild.gitSha}

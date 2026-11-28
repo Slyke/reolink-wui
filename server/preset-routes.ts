@@ -55,7 +55,7 @@ export function presetRoutes({ api, cameras, runtime, sendOutcome }: {
       timers.delete(camera);
       if (closing) return;
       try {
-        const [account] = await runtime.sql.query<Account>('SELECT id,label,admin,enabled FROM accounts WHERE id=$1 AND enabled=1',actor);
+        const [account] = await runtime.sql.query<Account>('SELECT id,label,admin,viewer,enabled FROM accounts WHERE id=$1 AND enabled=1',actor);
         if (!account) return;
         const [row] = await camerasFor({sql:runtime.sql,account,id:camera});
         if (!row || row.ptz_intent !== intent || !row.permissions.includes('ptz.write')) return;

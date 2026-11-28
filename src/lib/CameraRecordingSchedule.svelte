@@ -1,6 +1,7 @@
 <script lang="ts">
+  import RequestFeedback from './RequestFeedback.svelte';
   import type { RecordingSchedule } from '../../shared/access.js';
-  import { api, errorText, operationId, outcomeText, t, type Outcome } from './api.js';
+  import { api, errorFeedback, operationId, outcomeFeedback, t, type Outcome, type Feedback } from './api.js';
   import ScheduleEditor from './ScheduleEditor.svelte';
   import SettingsDisclosure from './SettingsDisclosure.svelte';
 
@@ -8,7 +9,7 @@
     base:string;csrf:string;access:{read?:boolean;write?:boolean;unavailable?:string};online:boolean;freshSettings:boolean
   }=$props();
   let expanded=$state(false), busy=$state(false), saved=$state<RecordingSchedule>();
-  let error=$state(''), message=$state('');
+  let error=$state<Feedback>(''), message=$state<Feedback>('');
   const path=$derived(base+'/settings/recording_schedule');
 
   async function readSchedule() {
@@ -20,7 +21,7 @@
     if (!expanded || busy || !access.read || access.unavailable) return;
     busy=true; error=''; message='';
     try {saved=await readSchedule();}
-    catch(cause) { error=errorText(cause); }
+    catch(cause) { error=errorFeedback(cause); }
     finally {busy=false;}
   }
   function toggle(show:boolean) {
@@ -35,10 +36,10 @@
       if(result.outcome==='confirmed') {
         const received=result.data?.recording_schedule as Partial<RecordingSchedule>|undefined;
         saved=saved && received ? {...saved,...received} : await readSchedule();
-        message=outcomeText(result);
-      } else if(result.outcome==='pending') message=outcomeText(result);
-      else error=outcomeText(result);
-    } catch(cause) {error=errorText(cause);}
+        message=outcomeFeedback(result);
+      } else if(result.outcome==='pending') message=outcomeFeedback(result);
+      else error=outcomeFeedback(result);
+    } catch(cause) {error=errorFeedback(cause);}
     finally {busy=false;}
   }
 </script>
@@ -53,9 +54,9 @@
   {:else if !error && !busy}
     <p class="muted">{t('settings-not-read')}</p>
   {/if}
-  {#if busy}<p role="status">{t('pending')}</p>{:else if message}<p role="status">{message}</p>{/if}
+  {#if busy}<p role="status">{t('pending')}</p>{:else if message}<p role="status"><RequestFeedback value={message} /></p>{/if}
   {#if error}
-    <p class="error" role="alert">{error}</p>
+    <p class="error" role="alert"><RequestFeedback value={error} failed /></p>
     {#if access.read}<div class="row"><button disabled={busy} onclick={refresh}>{t('schedule-reload')}</button></div>{/if}
   {/if}
 </SettingsDisclosure>

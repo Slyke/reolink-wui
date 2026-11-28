@@ -1,8 +1,9 @@
 <script lang="ts">
+  import RequestFeedback from '$lib/RequestFeedback.svelte';
   import { onMount } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { page } from '$app/state';
-  import { api, errorText, t, UiError, url } from '$lib/api.js';
+  import { api, apiResponse, errorFeedback, type CallResult, t, UiError, url, type Feedback } from '$lib/api.js';
   import { currentCameraId, cameraStatus, type Camera, type CameraEvent } from '$lib/models.js';
   import { matchesPreviewAlert } from '../../../../shared/playback.js';
   import { defaultEventRetention, maxFeedGapReports, type FeedGap } from '../../../../shared/events.js';
@@ -19,12 +20,12 @@
   let inventory = $state<InventoryState>();
   let selected = $state('');
   let loading = $state(true);
-  let error = $state('');
+  let error = $state<Feedback>('');
   let feed = $state(false);
   let gaps = $state<FeedGap[]>([]);
   let browserGap: Extract<FeedGap, { cause: 'browser-connection' }> | undefined;
   let events = $state<CameraEvent[]>([]);
-  let historyError = $state(false);
+  let historyError = $state<CallResult>();
   let historyRevision = $state(0);
   let historyCamera: string | undefined;
   let eventLimit = defaultEventRetention;
@@ -35,7 +36,7 @@
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let loadSequence = 0;
   let savingOrder = $state(false);
-  let orderError = $state('');
+  let orderFeedback = $state<Feedback>('');
   let active = false;
   const camera = $derived(cameras.find(item => item.id === selected));
   const feedReady = $derived(feed && !gaps.some(gap => gap.cause === 'bridge-connection' && gap.recoveredAt === undefined));
@@ -53,7 +54,7 @@
     const version = historyRevision;
     if (id !== historyCamera) {
       events = [];
-      historyError = false;
+      historyError = undefined;
       eventLimit = defaultEventRetention;
       historyCamera = id;
     }
@@ -66,9 +67,9 @@
       const byId = new Map([...history.events, ...events].map(entry => [entry.id, entry]));
       eventLimit = history.limit;
       events = [...byId.values()].sort((left, right) => left.observedAt - right.observedAt).slice(-Math.max(1, eventLimit));
-      historyError = false;
-    }).catch(() => {
-      if (!controller.signal.aborted && version === historyRevision) historyError = true;
+      historyError = undefined;
+    }).catch(error => {
+      if (!controller.signal.aborted && version === historyRevision) historyError = errorFeedback(error);
     });
     return () => controller.abort();
   });
@@ -91,7 +92,7 @@
       cameras = [];
       events = [];
       inventory = undefined;
-      error = errorText(err);
+      error = errorFeedback(err);
       if (err instanceof UiError && err.reason === 'NOT_AUTHENTICATED') await workspace.refreshSession();
     } finally {
       if (generation === loadSequence) loading = false;
@@ -101,17 +102,18 @@
     const moving = cameras[index], neighbor = cameras[index + offset];
     if (savingOrder || !moving || !neighbor) return;
     savingOrder = true;
-    orderError = '';
+    orderFeedback = '';
     try {
-      const { order } = await api<{ order: string[] }>({
+      const { data: { order }, correlationId } = await apiResponse<{ order: string[] }>({
         path: '/api/v1/cameras/order', method: 'PUT', csrf: workspace.current().csrf,
         body: offset === -1 ? { earlier: moving.id, later: neighbor.id } : { earlier: neighbor.id, later: moving.id }
       });
+      orderFeedback = { status: 'confirmed', correlationId };
       loadSequence++;
       const rank = new Map(order.map((id, position) => [id, position]));
       cameras = [...cameras].sort((a, b) => (rank.get(a.id) ?? order.length) - (rank.get(b.id) ?? order.length));
     } catch (err) {
-      orderError = errorText(err);
+      orderFeedback = errorFeedback(err);
       await loadCameras();
     } finally {
       savingOrder = false;
@@ -202,7 +204,7 @@
   <h1>{t('monitor')}</h1>
   <span class="pill" data-status={feedReady ? 'online' : 'stale'}>{t(feedReady ? 'feed-live' : 'feed-down')}</span>
 </div>
-{#if error}<p class="error" role="alert">{error}</p>{/if}
+{#if error}<p class="error" role="alert"><RequestFeedback value={error} failed /></p>{/if}
 {#if gaps.length}
   <FeedGapNotice {gaps} {cameras} onrefresh={refreshFeed} />
 {/if}
@@ -246,7 +248,7 @@
           </div>
         {/each}
       </nav>
-      {#if orderError}<p class="error" role="alert">{orderError}</p>{/if}
+      {#if orderFeedback}<p role="status"><RequestFeedback value={orderFeedback} /></p>{/if}
     {/snippet}
     <aside>
       {#if mobile.current}

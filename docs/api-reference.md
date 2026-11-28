@@ -1693,6 +1693,7 @@ Content-Type: application/json
       "label": "Installer",
       "username": "installer",
       "admin": 1,
+      "role": "admin",
       "enabled": 1,
       "types": ["local"]
     }
@@ -2162,6 +2163,28 @@ Content-Type: application/json
 
 {
   "id": "77777777-7777-4777-8777-000000000038",
+  "outcome": "confirmed",
+  "correlationId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+}
+```
+
+#### `PUT /api/v1/admin/accounts/{account}/role`
+
+Sets an enabled account's role to `viewer`, `user`, or `admin`. An existing administrator changes another account's role with session authentication, CSRF protection, an operation ID, and explicit confirmation. The acting administrator must still be enabled and retain administrator access when the update executes. Saving ends all sessions for the target account. Replaying the same operation returns its saved result.
+
+Viewer caps existing camera grants to reads, snapshots, and recording downloads. User uses assigned camera grants. Admin has all camera permissions and instance administration access.
+
+```http
+PUT /api/v1/admin/accounts/22222222-2222-4222-8222-222222222222/role HTTP/1.1
+Content-Type: application/json
+
+{"operationId": "77777777-7777-4777-8777-000000000055", "role": "admin", "confirmation": true}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{
+  "id": "77777777-7777-4777-8777-000000000055",
   "outcome": "confirmed",
   "correlationId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 }

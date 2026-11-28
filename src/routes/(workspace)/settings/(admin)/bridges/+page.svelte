@@ -51,7 +51,7 @@
             </div>
             <span class="pill" data-status={bridge.connected ? 'online' : 'offline'}>{t(bridge.connected ? 'online' : 'offline')}</span>
             <div class="row">
-              <button disabled={admin.busy()} onclick={() => admin.mutate({ suffix: '/bridges/' + bridge.id + '/sync', body: {}, announce: false })}>{t('sync')}</button>
+              <button disabled={admin.busy()} onclick={() => admin.mutate({ suffix: '/bridges/' + bridge.id + '/sync', body: {} })}>{t('sync')}</button>
               <BridgeRestart {bridge}/>
             </div>
           </div>

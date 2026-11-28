@@ -3,7 +3,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import pg from 'pg';
 import type { Config } from './config.js';
 import type { PreviewAlert } from '../shared/playback.js';
-import { permissions, type Permission } from '../shared/access.js';
+import { permissions, viewerPermissions, type Permission } from '../shared/access.js';
 
 type Row = Record<string, unknown>;
 type Scalar = string | number | null;
@@ -150,7 +150,8 @@ const migrations = [
   CREATE TABLE camera_aliases (
     id TEXT PRIMARY KEY, camera_id TEXT NOT NULL REFERENCES cameras(id) ON DELETE CASCADE, history_key TEXT NOT NULL
   );
-  CREATE INDEX camera_aliases_owner ON camera_aliases(camera_id);`
+  CREATE INDEX camera_aliases_owner ON camera_aliases(camera_id);`,
+  `ALTER TABLE accounts ADD COLUMN viewer INTEGER NOT NULL DEFAULT 0 CHECK (viewer IN (0,1));`
 ];
 
 const openSqlite = ({ path }: { path: string }): Sql => {
@@ -257,7 +258,7 @@ export type CameraRef = {
   preview_interval_ms: number; preview_refresh_on_alert: PreviewAlert; ptz_preferences: string | null; ptz_intent: string | null;
 };
 export type CameraAccess = CameraRef & { permissions: Permission[] };
-export type Account = { id: string; label: string; admin: number; enabled: number };
+export type Account = { id: string; label: string; admin: number; viewer: number; enabled: number };
 export type Session = Account & {
   expires: string | number; method: 'local' | 'oidc' | 'proxy'; issuer: string | null; subject: string | null;
 };
@@ -278,7 +279,10 @@ export const camerasFor = async ({ sql, account, id }: { sql: Pick<Sql,'query'>;
       + (id ? ' AND c.id=$2' : ' ORDER BY c.id'),
     account.id, ...(id ? [id] : [])
   );
-  return rows.map(row => ({ ...row, permissions: JSON.parse(row.permissions) }));
+  return rows.map(row => {
+    const granted: Permission[] = JSON.parse(row.permissions);
+    return { ...row, permissions: account.viewer === 1 ? granted.filter(permission => viewerPermissions.includes(permission)) : granted };
+  });
 };
 
 export const audit = ({ query, actor, resource, action, outcome, operation, correlation, bridgeCorrelation }: {

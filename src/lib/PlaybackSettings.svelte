@@ -1,9 +1,10 @@
 <script lang="ts">
+  import RequestFeedback from './RequestFeedback.svelte';
   import SettingsDisclosure from './SettingsDisclosure.svelte';
   import { onMount } from 'svelte';
   import InfoTip from './InfoTip.svelte';
   import { minPreviewIntervalMs, maxPreviewIntervalMs, previewAlerts, type PreviewAlert } from '../../shared/playback.js';
-  import { api, errorText, operationId, outcomeText, t, type Outcome } from './api.js';
+  import { api, errorFeedback, operationId, outcomeFeedback, t, type Outcome, type Feedback } from './api.js';
 
   let { base, csrf, bridgePreview }: { base: string; csrf: string; bridgePreview: boolean } = $props();
   let source = $state<'direct' | 'proxy'>('direct');
@@ -13,8 +14,8 @@
   let refreshOnAlert = $state<PreviewAlert>('off');
   let busy = $state(false);
   let loaded = $state(false);
-  let error = $state('');
-  let message = $state('');
+  let error = $state<Feedback>('');
+  let message = $state<Feedback>('');
   const path = $derived(base + '/playback');
 
   const load = async () => {
@@ -29,7 +30,7 @@
       refreshOnAlert = settings.refreshOnAlert;
       loaded = true;
       error = '';
-    } catch (err) { error = errorText(err); }
+    } catch (err) { error = errorFeedback(err); }
     finally { busy = false; }
   };
   const save = async () => {
@@ -46,9 +47,9 @@
       });
       if (value.outcome === 'confirmed') {
         proxyUrl = value.data?.proxyUrl ?? '';
-        message = t('playback-saved');
-      } else error = outcomeText(value);
-    } catch (err) { error = errorText(err); }
+        message = outcomeFeedback(value, t('playback-saved'));
+      } else error = outcomeFeedback(value);
+    } catch (err) { error = errorFeedback(err); }
     finally { busy = false; }
   };
   export const refresh = load;
@@ -57,8 +58,8 @@
 </script>
 
 <SettingsDisclosure title={t('playback-preferences')}>
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
-  {#if message}<p role="status">{message}</p>{/if}
+  {#if error}<p class="error" role="alert"><RequestFeedback value={error} failed /></p>{/if}
+  {#if message}<p role="status"><RequestFeedback value={message} /></p>{/if}
   {#if loaded}
     <form class="stack" onsubmit={event => { event.preventDefault(); void save(); }}>
       <label>{t('playback-source')}

@@ -1,7 +1,8 @@
 <script lang="ts">
+  import RequestFeedback from './RequestFeedback.svelte';
   import { onDestroy } from 'svelte';
   import SettingsDisclosure from './SettingsDisclosure.svelte';
-  import { api, errorText, operationId, outcomeText, t, type Outcome } from './api.js';
+  import { api, errorFeedback, operationId, outcomeFeedback, t, type Outcome, type Feedback } from './api.js';
   import { dismissOnBackdrop } from './dialog.js';
   import { maskFrame } from './mask-frame.js';
   import { useWorkspace } from './workspace.js';
@@ -17,7 +18,7 @@
   const access=$derived(camera.capabilities.detectionZones);
   const detector=$derived(access.types.find(type=>type.group===choice)??access.types[0]);
   let zone=$state<DetectionZone>(),draft=$state(''),loaded=$state(false),busy=$state(false),sending=$state(false);
-  let error=$state(''),status=$state(''),imageError=$state(''),src=$state('');
+  let error=$state<Feedback>(''),status=$state<Feedback>(''),imageError=$state<Feedback>(''),src=$state('');
   let reading:AbortController|undefined,preview:AbortController|undefined;
   type Point={x:number;y:number};
   let cursor=$state<Point>({x:0,y:0}),anchor=$state<Point>(),pointer:number|undefined;
@@ -47,7 +48,7 @@
       const view=await api<OptionView>({path:base+'/options/'+group,signal:request.signal});
       if(request.signal.aborted)return;
       zone=view.zone;draft=view.zone?.cells??'';loaded=true;
-    }catch(err){if(!request.signal.aborted)error=errorText(err);}
+    }catch(err){if(!request.signal.aborted)error=errorFeedback(err);}
     finally{if(reading===request)busy=false;}
   }
   let openedLink=false;
@@ -68,7 +69,7 @@
       const blob=await maskFrame({base,camera,cache:workspace.lastFrames,fresh,signal:request.signal});
       if(request.signal.aborted)return;
       if(src)URL.revokeObjectURL(src);src=URL.createObjectURL(blob);
-    }catch(err){if(!request.signal.aborted)imageError=errorText(err);}
+    }catch(err){if(!request.signal.aborted)imageError=errorFeedback(err);}
   }
   function show(){
     if(!zone)return;
@@ -118,9 +119,9 @@
       const result=await api<Outcome>({path:base+'/options/'+detector.group,method:'PUT',csrf,
         body:{operationId:operationId(),fields:{cells:draft,expectedRevision:zone.revision}}});
       if(result.outcome==='confirmed' && result.data?.zone){
-        zone=result.data.zone;draft=zone!.cells;status=outcomeText(result);
-      }else error=outcomeText(result);
-    }catch(err){error=errorText(err);}
+        zone=result.data.zone;draft=zone!.cells;status=outcomeFeedback(result);
+      }else error=outcomeFeedback(result);
+    }catch(err){error=errorFeedback(err);}
     finally{sending=false;}
   }
 </script>
@@ -140,7 +141,7 @@
     {:else if loaded}<p class="muted">{t('zone-unavailable')}</p>{/if}
     <div class="row"><button disabled={working()} onclick={()=>void refresh()}>{t('zone-reload')}</button></div>
   {/if}
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if error}<p class="error" role="alert"><RequestFeedback value={error} failed /></p>{/if}
 </SettingsDisclosure>
 <dialog class="zone-dialog" bind:this={dialog} aria-labelledby={title} use:dismissOnBackdrop={close}
   onclose={reset} oncancel={e=>{if(sending)e.preventDefault();}}>
@@ -167,7 +168,7 @@
           <rect x={cursor.x} y={cursor.y} width="1" height="1" class="cell"/>
         </svg>
       </button>
-      {#if imageError}<p role="status" class="muted">{imageError}</p>{/if}
+      {#if imageError}<p role="status" class="muted"><RequestFeedback value={imageError} failed /></p>{/if}
       <div class="row between">
         <span>{t('zone-count',{count:String(excluded(draft)),total:String(draft.length)})}</span>
         <span class="muted" aria-live="polite">{t('zone-cell',{x:String(cursor.x+1),y:String(cursor.y+1)})}</span>
@@ -176,8 +177,8 @@
         {#if camera.capabilities.mediaAllowed}<button disabled={sending} onclick={()=>void frame(true)}>{t('mask-refresh-frame')}</button>{/if}
         {#if detector.write}<button class="primary" disabled={!writable || draft===zone.cells || !!anchor} onclick={save}>{t('zone-save')}</button>{/if}
       </div>
-      {#if error}<p class="error" role="alert">{error}</p>{/if}
-      {#if status}<p role="status">{status}</p>{/if}
+      {#if error}<p class="error" role="alert"><RequestFeedback value={error} failed /></p>{/if}
+      {#if status}<p role="status"><RequestFeedback value={status} /></p>{/if}
     </div>
   {/if}
 </dialog>

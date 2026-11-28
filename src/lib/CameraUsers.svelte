@@ -1,14 +1,15 @@
 <script lang="ts">
+  import RequestFeedback from './RequestFeedback.svelte';
   import { tick } from 'svelte';
   import SettingsDisclosure from './SettingsDisclosure.svelte';
-  import { api, errorText, t, operationId, outcomeText, type Outcome } from './api.js';
+  import { api, errorFeedback, t, operationId, outcomeFeedback, type Outcome, type Feedback } from './api.js';
   type User = { username: string; administrator: boolean; bridgeLogin: boolean };
   type Accounts = { users: User[]; writable: boolean; manageAccounts: boolean; requiresUid: boolean; writeBlockReason?: string };
   type Action = 'add' | 'password' | 'remove';
   let { base, csrf, online, onrotation }: { base: string; csrf: string; online: boolean; onrotation?: (status: string) => void } = $props();
   let accounts = $state<Accounts>(), action = $state<Action>(), username = $state('');
   let role = $state<'user' | 'administrator'>('user'), password = $state(''), repeat = $state(''), uid = $state('');
-  let busy = $state(false), failure = $state(''), message = $state('');
+  let busy = $state(false), failure = $state<Feedback>(''), message = $state<Feedback>('');
   let editor = $state<HTMLFormElement>();
   const target = $derived(accounts?.users.find(user => user.username === username));
   const primary = $derived(accounts?.users.some(user => user.bridgeLogin && user.username.toLowerCase() === 'admin'));
@@ -27,7 +28,7 @@
   async function load() {
     busy = true; failure = ''; clear();
     try { accounts = await api<Accounts>({ path: base + '/users' }); }
-    catch (error) { accounts = undefined; failure = errorText(error); }
+    catch (error) { accounts = undefined; failure = errorFeedback(error); }
     finally { busy = false; }
   }
   async function save() {
@@ -41,7 +42,9 @@
       const value = await api<Outcome>({ path: base + (action === 'password' ? '/users/password' : '/users'), method: 'POST', csrf, body: data });
       const status = value.data?.status;
       if (action === 'password') {
-        message = outcomeText(value) + (status ? ' · ' + t(status === 'recovery-required' ? 'camera-user-unknown' : 'enrollment-status-' + status) : '');
+        const feedback = outcomeFeedback(value);
+        if (status) feedback.detail = [feedback.detail, t(status === 'recovery-required' ? 'camera-user-unknown' : 'enrollment-status-' + status)].filter(Boolean).join(' ');
+        message = feedback;
         if (target?.bridgeLogin && status) {
           onrotation?.(status);
           if (['restart-required', 'recovery-required', 'in-progress'].includes(status)) {
@@ -50,11 +53,12 @@
         }
         clear();
       } else {
-        message = status === 'verified' ? t(action === 'add' ? 'camera-user-created' : 'camera-user-removed', { name: username }) :
-          status === 'recovery-required' ? t('camera-user-list-unknown') : outcomeText(value);
+        const detail = status === 'verified' ? t(action === 'add' ? 'camera-user-created' : 'camera-user-removed', { name: username })
+          : status === 'recovery-required' ? t('camera-user-list-unknown') : undefined;
+        message = outcomeFeedback(value, detail);
         await load();
       }
-    } catch (error) { failure = errorText(error); password = ''; repeat = ''; }
+    } catch (error) { failure = errorFeedback(error); password = ''; repeat = ''; }
     finally { busy = false; }
   }
   function toggle(expanded: boolean) {
@@ -71,8 +75,8 @@
       <button disabled={busy} onclick={load}>{t('camera-users-reload')}</button>
     </div>
   </div>
-  {#if failure}<p class="error" role="alert">{failure}</p>{/if}
-  {#if message}<p role="status">{message}</p>{/if}
+  {#if failure}<p class="error" role="alert"><RequestFeedback value={failure} failed /></p>{/if}
+  {#if message}<p role="status"><RequestFeedback value={message} /></p>{/if}
   {#if busy && !accounts}<p role="status">{t('loading')}</p>{/if}
   {#if accounts}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll the table horizontally.) -->
