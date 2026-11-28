@@ -1430,7 +1430,7 @@ for (const mode of ['browser','proxy']) {
       await expect(page.getByRole('heading',{name:'SD card and storage'})).toBeVisible();
       const storagePanel=page.getByRole('region',{name:'SD card and storage'});
       await expect(storagePanel.getByRole('alert')).toContainText('The bridge could not read this camera’s storage details.');
-      const inputDate=page.locator('input[type="date"]');
+      const inputDate=page.getByLabel('Date', { exact: true });
       const localDay=await page.evaluate(()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');});
       await expect(inputDate).toHaveValue(localDay);
       await expect(page.getByText(/At the last check the camera read/)).toHaveCount(0);
@@ -1652,7 +1652,7 @@ for (const mode of ['browser','proxy']) {
         await expect(sharedPlayer.getByLabel('Stream quality')).toHaveValue('main');
         await sharedPlayer.getByRole('button',{name:'Close',exact:true}).click();
         await expect(sharedPlayer).toHaveCount(0);
-        await expect(tab.locator('input[type="date"]')).toHaveValue('2026-11-17');
+        await expect(tab.getByLabel('Date', { exact: true })).toHaveValue('2026-11-17');
       } finally { await recipient.close(); }
       await page.goBack();
       await expect(recordingDialog).toHaveCount(0);
