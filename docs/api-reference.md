@@ -1242,7 +1242,7 @@ Content-Type: application/json
 
 #### `GET /api/v1/cameras/{camera}/time-lapse/photos`
 
-Returns dated photos on the requested day plus a count of entries without a time.
+Returns dated photos on the requested day plus a count of entries without a time. Supply both `from` and `to` as inclusive camera-local `HH:mm:ss` values to search a time range. A bounded search also returns `undatedIds` for captures the camera matched without a timestamp.
 
 ```http
 GET /api/v1/cameras/11111111-1111-4111-8111-111111111111/time-lapse/photos?date=2026-11-23 HTTP/1.1
