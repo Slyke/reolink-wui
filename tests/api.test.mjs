@@ -662,6 +662,15 @@ test('live delivery reports count only skipped alerts visible to the subscriber'
   assert.equal(history.json().events.filter(item => item.event.type === 'person').length,132);
 });
 
+test('PostgreSQL accepts an explicit plain connection to a database service', () => {
+  const config = { publicOrigin, auth: { mode: 'local' } };
+  const database = { driver: 'postgres', url: 'postgresql://db.example.test/cameras' };
+  assert.equal(configSchema.safeParse({ ...config, database: { ...database, tls: false } }).success, true);
+  assert.equal(configSchema.safeParse({ ...config, database: { ...database, tls: {} } }).success, true);
+  assert.equal(configSchema.safeParse({ ...config, database }).success, false);
+  assert.equal(configSchema.safeParse({ ...config, database: { ...database, tls: {}, url: database.url + '?sslmode=disable' } }).success, false);
+});
+
 test('invalid combined authentication and database declarations are rejected', () => {
   const base = { publicOrigin, auth:{mode:'local'}, database:{driver:'sqlite',path:':memory:'} };
   assert.equal(configSchema.safeParse(base).success,true);

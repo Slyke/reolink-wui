@@ -67,7 +67,7 @@ const database = z.discriminatedUnion('driver', [
       return ['postgres:', 'postgresql:'].includes(url.protocol) && !url.search && !url.hash;
     }),
     tls: z.union([object({ ca: tlsRoot }), z.literal(false)])
-  }).refine(value => value.tls !== false || loopback(new URL(value.url).hostname))
+  })
 ]);
 
 const http = object({
