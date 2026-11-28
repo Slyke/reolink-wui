@@ -87,6 +87,7 @@ async function dayPhotos(base: string, day: { date: string } & Period, signal: A
       scan.unplaced -= located.size;
     } catch (error) {
       signal.throwIfAborted();
+      scan.skipped++;
       scan.issue ??= scanIssue(error);
     }
   }

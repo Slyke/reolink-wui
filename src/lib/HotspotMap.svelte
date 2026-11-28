@@ -3,7 +3,7 @@
   import { height, width, type Scan } from './hotspot-video.js';
   import { t } from './api.js';
 
-  let { map, zone, label }: { map: Scan; zone?: DetectionZone; label: string } = $props();
+  let { map, zone, label, minimum, maximum }: { map: Scan; zone?: DetectionZone; label: string; minimum: number; maximum: number } = $props();
   let canvas: HTMLCanvasElement;
   const excluded = $derived.by(() => {
     if (!zone) return '';
@@ -19,8 +19,9 @@
     if (!ctx || !map.picture || !map.pairs) return;
     const image = new ImageData(width, height);
     for (let i = 0; i < map.sum.length; i++) {
-      const heat = Math.min(1, map.sum[i] / map.pairs / 6);
-      const opacity = Math.min(.96, Math.sqrt(heat));
+      const change = map.sum[i] / map.pairs;
+      const heat = Math.max(0, Math.min(1, (change - minimum) / (maximum - minimum)));
+      const opacity = .96 * heat;
       const p = i * 4;
       for (let channel = 0; channel < 3; channel++) {
         const color = channel === 0 ? 255 : channel === 1 ? Math.round(124 + 100 * heat) : 16;

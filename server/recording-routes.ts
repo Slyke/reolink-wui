@@ -1,4 +1,4 @@
-import { setTimeout as delay } from 'node:timers/promises';
+import { readRecordingIndex, recordingRead, mediaFailure } from './recording-read.js';
 import { Readable } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -15,53 +15,10 @@ import { nearestUndatedPhoto } from './nearest-photo.js';
 import { timeLapseThumbnail } from './time-lapse-thumbnail.js';
 import { recordingExportRoute } from './recording-export.js';
 import { RecordingPreviewCache } from '../shared/recording-preview-cache.js';
-import { recordingStages, recordingMetadataResponse, recordingPhotos, recordingDate, recordingId, recordingsResponse, recordingStream, storageResponse } from '../shared/recordings.js';
+import { recordingMetadataResponse, recordingPhotos, recordingDate, recordingId, recordingsResponse, recordingStream, storageResponse } from '../shared/recordings.js';
 
 const object = z.strictObject;
 const mediaPreparationTimeoutMs = 125_000;
-
-const bridgeRead = async <T>({ bridge, stableId, path, search, correlation, schema, failureKey, limit, timeoutMs = 48_000, signal }: {
-  bridge: Bridge; stableId: string; path: string; search?: string; correlation: string; schema: z.ZodType<T>; limit?: number; timeoutMs?: number; signal?: AbortSignal;
-  failureKey: 'STORAGE_READ_FAILED' | 'RECORDING_SEARCH_FAILED'
-}) => {
-  const deadline = AbortSignal.timeout(timeoutMs);
-  const readSignal = signal ? AbortSignal.any([signal,deadline]) : deadline;
-  for (let attempt = 0; ; attempt++) {
-    const response = await bridge.api({ path, stableId, search, correlation, signal: readSignal });
-    if (!response.ok) {
-      const body = record(await jsonResponse({ response, limit: 16_384 }).catch(() => ({})));
-      if (attempt === 0 && failureKey === 'STORAGE_READ_FAILED' &&
-          ((bridge.cameraReadRetries === undefined && response.status === 502 && body.errorKey === 'API_STORAGE_READ_FAILED') ||
-           (response.status === 503 && body.errorKey === 'API_READ_BUSY'))) {
-        await delay(1250,undefined,{signal:readSignal});
-        continue;
-      }
-      const details = {
-        upstreamStatus: response.status,
-        bridgeCorrelationId: typeof body.correlation_id === 'string' && correlationPattern.test(body.correlation_id)
-          ? body.correlation_id : undefined
-      };
-      if (response.status === 422 && body.errorKey === 'API_MEDIA_UNSUPPORTED') {
-        throw new Failure('UNSUPPORTED', 422, undefined, details);
-      }
-      // Older bridges use 422 for a failed device read even when recording search is available.
-      const status = [503, 504].includes(response.status) ? response.status : 502;
-      throw new Failure(failureKey, status, undefined, details);
-    }
-    const parsed = schema.safeParse(await jsonResponse({ response, limit }).catch(() => undefined));
-    if (!parsed.success) throw new Failure(failureKey, 502);
-    return parsed.data;
-  }
-};
-
-const mediaFailure = async ({ response }: { response: Response }) => {
-  const body = record(await jsonResponse({ response, limit: 16_384 }).catch(() => ({})));
-  const stage = typeof body.stage === 'string' && recordingStages.includes(body.stage as typeof recordingStages[number]) ? body.stage : 'preparation';
-  const bridgeCorrelationId = typeof body.correlation_id === 'string' && correlationPattern.test(body.correlation_id) ? body.correlation_id : undefined;
-  return new Failure('MEDIA_UNAVAILABLE', [404,413,422,503,504].includes(response.status) ? response.status : 502, undefined, {
-    upstreamStatus: response.status, bridgeCorrelationId, playbackReason: stage
-  });
-};
 
 export const recordingRoutes = ({ api, path, runtime }: { api: FastifyInstance; path: string; runtime: Runtime }) => {
   recordingExportRoute(api, path, runtime);
@@ -82,7 +39,7 @@ export const recordingRoutes = ({ api, path, runtime }: { api: FastifyInstance; 
   };
   const photoDate = object({date:recordingDate});
   const listPhotos = (bridge: Bridge, row: {remote_id:string; routeId:string}, date: string, correlation: string, window?: {from:string;to:string}, signal?:AbortSignal) =>
-    bridgeRead({bridge, stableId:row.remote_id, path:'/cameras/'+row.routeId+'/time-lapse/photos',
+    readRecordingIndex({bridge, stableId:row.remote_id, path:'/cameras/'+row.routeId+'/time-lapse/photos',
       search:'?'+new URLSearchParams({date,...window}), correlation, signal, schema:recordingPhotos, failureKey:'RECORDING_SEARCH_FAILED',
       limit:6 * 1024 * 1024, timeoutMs:65_000});
   api.get<{ Params: {id:string} }>(root + '/time-lapse/photos', async request => {
@@ -90,7 +47,7 @@ export const recordingRoutes = ({ api, path, runtime }: { api: FastifyInstance; 
     const {date,from,to} = input({schema:photoDate.extend({from:clock.optional(),to:clock.optional()})
       .refine(q => (q.from === undefined && q.to === undefined) || (q.from !== undefined && q.to !== undefined && q.from <= q.to)),value:request.query});
     const {bridge,row} = await photoCamera(request,request.params.id);
-    const {photos} = await listPhotos(bridge,row,date,request.id,from && to ? {from,to} : undefined);
+    const {photos} = await listPhotos(bridge,row,date,request.id,from && to ? {from,to} : undefined,request.signal);
     const active = await photoCamera(request,row.id);
     if (active.bridge !== bridge || active.row.routeId !== row.routeId || active.row.remote_id !== row.remote_id) throw new Failure('CAMERA_UNKNOWN',404);
     const undated = photos.filter(p => p.capturedAt === null);
@@ -128,8 +85,8 @@ export const recordingRoutes = ({ api, path, runtime }: { api: FastifyInstance; 
     const hit = previews.exact(key,0);
     if (hit) return reply.type('image/jpeg').send(hit.jpeg);
     const load = async () => {
-      const read = () => bridge.api({stableId:row.remote_id,path:'/cameras/'+row.routeId+'/time-lapse/photos/'+id,
-        search:'?preview=true',correlation:request.id,signal:AbortSignal.timeout(65_000)});
+      const read = () => recordingRead({bridge,stableId:row.remote_id,path:'/cameras/'+row.routeId+'/time-lapse/photos/'+id,
+        search:'?preview=true',correlation:request.id,timeoutMs:65_000},'MEDIA_UNAVAILABLE');
       let response = await read();
       if (response.status === 404) {
         await response.body?.cancel();
@@ -156,9 +113,9 @@ export const recordingRoutes = ({ api, path, runtime }: { api: FastifyInstance; 
     const { format } = input({ schema: object({ format: z.enum(['true', 'false']).optional() }), value: request.query });
     const { bridge, row } = await camera(request, request.params.id, format === 'true' ? 'storage.format' : 'recordings.view');
     const canFormat = format !== 'false' && row.permissions.includes('storage.format');
-    const storage = await bridgeRead({
+    const storage = await readRecordingIndex({
       bridge, stableId: row.remote_id, path: '/cameras/' + row.routeId + '/storage', search: canFormat ? '?format=true' : undefined,
-      correlation: request.id, schema: storageResponse, failureKey: 'STORAGE_READ_FAILED'
+      correlation: request.id, signal: request.signal, schema: storageResponse, failureKey: 'STORAGE_READ_FAILED'
     });
     if (!canFormat) for (const card of storage.cards) delete card.formatSource;
     return storage;
@@ -191,9 +148,9 @@ export const recordingRoutes = ({ api, path, runtime }: { api: FastifyInstance; 
   api.get<{ Params: { id: string } }>(root + '/recordings', async request => {
     const query = input({ schema: object({ date: recordingDate, stream: recordingStream.default('sub') }), value: request.query });
     const { bridge, row } = await camera(request, request.params.id);
-    return bridgeRead({
+    return readRecordingIndex({
       bridge, stableId: row.remote_id, path: '/cameras/' + row.routeId + '/recordings', correlation: request.id,
-      search: '?' + new URLSearchParams(query), schema: recordingsResponse, failureKey: 'RECORDING_SEARCH_FAILED'
+      signal: request.signal, search: '?' + new URLSearchParams(query), schema: recordingsResponse, failureKey: 'RECORDING_SEARCH_FAILED'
     });
   });
   api.get<{ Params: { id: string; recording: string } }>(root + '/recordings/:recording/metadata', async request => {

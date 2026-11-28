@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { recordingDate, recordingPhotos, recordingsResponse } from '../shared/recordings.js';
 import { audit } from './db.js';
 import { Failure, report } from './errors.js';
-import { jsonResponse } from './net.js';
+import { readRecordingIndex, recordingRead } from './recording-read.js';
 import { input, type Runtime } from './runtime.js';
 
 const time = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/);
@@ -33,24 +33,16 @@ export function recordingExportRoute(api: FastifyInstance, base: string, runtime
       if (active.session.token !== session.token || active.bridge !== bridge || active.row.routeId !== row.routeId ||
           active.row.remote_id !== row.remote_id || !active.grant.has('recordings.export') || !supported()) throw new Failure('ACCESS_DENIED',403);
     };
-    const read = (path: string, search?: string, ms = 65_000) => bridge.api({
-      path: root + path, search, correlation: request.id, stableId: row.remote_id,
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(ms)])
+    const options = { bridge, stableId: row.remote_id, correlation: request.id, signal: controller.signal };
+    const read = (path: string) => recordingRead({ ...options, path: root + path, timeoutMs: 125_000 }, 'MEDIA_UNAVAILABLE');
+    const listIndex = <T>(path: string, params: URLSearchParams, schema: z.ZodType<T>) => readRecordingIndex({
+      ...options, path: root + path, search: '?' + params, schema, failureKey: 'RECORDING_SEARCH_FAILED', timeoutMs: 65_000, limit: 6 * 1024 * 1024
     });
-    const parse = async <T>(response: Response, schema: z.ZodType<T>) => {
-      if (!response.ok) {
-        await response.body?.cancel();
-        throw new Failure('RECORDING_SEARCH_FAILED', [503,504].includes(response.status) ? response.status : 502);
-      }
-      const result = schema.safeParse(await jsonResponse({ response, limit: 6 * 1024 * 1024 }));
-      if (!result.success) throw new Failure('RECORDING_SEARCH_FAILED',502);
-      return result.data;
-    };
     const listEntries = async (list: string, start = 0, end = 86_399): Promise<Entry[]> => {
       const params = new URLSearchParams({date:q.date});
       if (list === 'photos') {
         if (q.from && q.to) {params.set('from',q.from); params.set('to',q.to);}
-        const data = await parse(await read('/time-lapse/photos', '?' + params), recordingPhotos);
+        const data = await listIndex('/time-lapse/photos', params, recordingPhotos);
         return data.photos.map(p => ({
           id:p.id, list, path:'/time-lapse/photos/' + p.id,
           name:(p.capturedAt ? safeTime(p.capturedAt) : q.date) + '_' + p.id + '.png'
@@ -58,7 +50,7 @@ export function recordingExportRoute(api: FastifyInstance, base: string, runtime
       }
       params.set('stream',list);
       if (start !== 0 || end !== 86_399) { params.set('from',clock(start)); params.set('to',clock(end)); }
-      const data = await parse(await read('/recordings','?' + params), recordingsResponse);
+      const data = await listIndex('/recordings', params, recordingsResponse);
       if (data.stream !== list || data.date !== q.date) throw new Failure('RECORDING_SEARCH_FAILED',502);
       if (data.truncated) {
         if (start === end) throw new Failure('RECORDING_SEARCH_FAILED',502);
@@ -93,12 +85,12 @@ export function recordingExportRoute(api: FastifyInstance, base: string, runtime
       if (!entries.length) throw new Failure('MEDIA_UNAVAILABLE',404);
       const load = async (entry: Entry) => {
         await ensureAccess();
-        let response = await read(entry.path, undefined, 125_000);
+        let response = await read(entry.path);
         // An archive can take longer than the bridge's ten-minute search reference.
         if (response.status === 404) {
           await response.body?.cancel();
           if (!(await listEntries(entry.list)).some(found => found.id === entry.id)) throw new Failure('MEDIA_UNAVAILABLE',404);
-          response = await read(entry.path, undefined, 125_000);
+          response = await read(entry.path);
         }
         const type = q.kind === 'photos' ? 'image/png' : 'video/mp4';
         const limit = q.kind === 'photos' ? 128 * 1024 * 1024 : 768 * 1024 * 1024;

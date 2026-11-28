@@ -1,42 +1,87 @@
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { api, t } from './api.js';
+  import { formatLocalTimestamp } from './dates.js';
   import type { Camera } from './models.js';
   import { recordingTime, type RecordingGroup } from '../../shared/recording-groups.js';
   import type { Recording, TimelinePhoto } from '../../shared/recordings.js';
   import { zoneView, type DetectionZone } from '../../shared/detection-zones.js';
   import { scanPeriod, scanIssue, type Scan, type ScanIssue } from './hotspot-video.js';
+  import type { Period } from '../../shared/hotspots.js';
   import HotspotMap from './HotspotMap.svelte';
   import InfoTip from './InfoTip.svelte';
 
-  let { camera, date, groups, photos, streams }: {
-    camera: Camera; date: string; groups: RecordingGroup[]; photos: TimelinePhoto[]; streams: readonly Recording['stream'][];
+  let { camera, date, groups, photos, streams, cameraTime, onScanning }: {
+    camera: Camera; date: string; cameraTime?: string | null; onScanning: (active: boolean) => void; groups: RecordingGroup[]; photos: TimelinePhoto[]; streams: readonly Recording['stream'][];
   } = $props();
   const base = $derived('/api/v1/cameras/' + camera.id);
   const canMask = $derived(camera.capabilities.detectionZones?.available && camera.capabilities.detectionZones.types.some(d => d.group === 'motionZone'));
-  type Range = { id: number; startDate: string; startTime: string; endDate: string; endTime: string; result?: Scan; error?: ScanIssue };
+  type Range = { id: number; startDate: string; startTime: string; endDate: string; endTime: string; result?: Scan; scanned?: Period; error?: ScanIssue };
   let nextId = 0;
   function makeRange(from: number, until: number): Range {
     const start = new Date(from).toISOString(), end = new Date(until).toISOString();
     return { id: ++nextId, startDate: start.slice(0, 10), startTime: start.slice(11, 19), endDate: end.slice(0, 10), endTime: end.slice(11, 19) };
   }
-  let ranges = $state<Range[]>(untrack(() => {
-    const day = recordingTime(date + 'T00:00:00');
-    const latest = Math.max(day, ...groups.map(g => recordingTime(g.end)), ...photos.map(p => recordingTime(p.capturedAt)));
-    const until = Math.max(day + 1_000, Math.min(day + 86_399_000, latest > day ? latest : day + 300_000));
-    return [makeRange(Math.max(day, until - 300_000), until)];
-  }));
+  const dayStart = (date: string) => recordingTime(date + 'T00:00:00');
+  const dayStamp = (time: number) => new Date(time).toISOString().slice(0, 10);
+  const rangeStamp = (time: number) => new Date(time).toISOString().slice(0, 19).replace('T', ' ');
+  let seededDate = untrack(() => date);
+  let followLatest = true;
+  let ranges = $state<Range[]>([makeRange(dayStart(seededDate), dayStart(seededDate) + 300_000)]);
+  $effect(() => {
+    const day = date, midnight = dayStart(day);
+    const latestVideo = groups.reduce((end, clip) => Math.max(end, recordingTime(clip.end)), midnight);
+    const latest = photos.reduce((end, photo) => Math.max(end, recordingTime(photo.capturedAt)), latestVideo);
+    const clock = cameraTime ?? formatLocalTimestamp(Date.now()).replace(' ', 'T');
+    const fallback = clock.slice(0, 10) === day ? recordingTime(clock) : midnight + 300_000;
+    untrack(() => {
+      if (day !== seededDate) {
+        stop();
+        const shift = midnight - dayStart(seededDate);
+        seededDate = day;
+        if (!followLatest) {
+          for (const r of ranges) {
+            if (r.startDate) r.startDate = dayStamp(dayStart(r.startDate) + shift);
+            if (r.endDate) r.endDate = dayStamp(dayStart(r.endDate) + shift);
+            r.error = undefined;
+          }
+        }
+      }
+      if (followLatest) {
+        const until = Math.max(midnight + 1_000, Math.min(midnight + 86_399_000, latest > midnight ? latest : fallback));
+        const start = rangeStamp(Math.max(midnight, until - 300_000)), end = rangeStamp(until);
+        Object.assign(ranges[0], { startDate: start.slice(0, 10), startTime: start.slice(11), endDate: end.slice(0, 10), endTime: end.slice(11) });
+      }
+    });
+  });
   const period = (r: Range) => ({
     from: recordingTime(r.startDate + 'T' + r.startTime), until: recordingTime(r.endDate + 'T' + r.endTime)
   });
+  const stale = (r: Range) => Boolean(r.scanned && (r.scanned.from !== period(r).from || r.scanned.until !== period(r).until));
+  const controlId = $props.id();
+  let minimum = $state(2), maximum = $state(24);
+  const scaleKey = () => 'reolink-wui-hotspot-scale-' + camera.id;
+  onMount(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(scaleKey()) ?? 'null');
+      if (Array.isArray(saved) && saved.length === 2 && saved.every(Number.isInteger) && saved[0] >= 0 && saved[0] < saved[1] && saved[1] <= 255) {
+        [minimum, maximum] = saved;
+      }
+    } catch { /* Browser storage can be unavailable. */ }
+  });
+  function setScale(low: number, high: number) {
+    minimum = low; maximum = high;
+    try { localStorage.setItem(scaleKey(), JSON.stringify([low, high])); } catch { /* Use the scale in this tab. */ }
+  }
   const valid = $derived(ranges.every(r => { const p = period(r); return p.from < p.until; }));
   let current = $state<number>(), images = $state(0);
   let showMask = $state(false), zone = $state<DetectionZone>(), maskError = $state<ScanIssue>();
   let work: AbortController | undefined, maskRead: AbortController | undefined;
 
-  function stop() { work?.abort(); work = undefined; current = undefined; }
-  function edit(range: Range) { range.result = undefined; range.error = undefined; }
+  function stop() { work?.abort(); work = undefined; current = undefined; onScanning(false); }
+  function edit(range: Range) { followLatest = false; range.error = undefined; }
   function addPeriod() {
+    followLatest = false;
     const { from, until } = period(ranges[ranges.length - 1]);
     ranges.push(makeRange(from - (until - from), from));
   }
@@ -61,9 +106,12 @@
   }
   async function analyze() {
     if (!valid || work) return;
-    const pending = ranges.some(r => !r.result || r.error || r.result.issue) ? ranges.filter(r => !r.result || r.error || r.result.issue) : ranges;
+    followLatest = false;
+    const changed = ranges.filter(r => !r.result || r.error || r.result.issue || stale(r));
+    const pending = changed.length ? changed : ranges;
     const controller = new AbortController();
     work = controller;
+    onScanning(true);
     try {
       for (const range of pending) {
         controller.signal.throwIfAborted();
@@ -71,19 +119,24 @@
         images = 0;
         range.error = undefined;
         try {
+          const started = period(range);
           const result = await scanPeriod({
-            base, period: period(range), streams, includePhotos: Boolean(camera.capabilities.timeLapsePhotos), signal: controller.signal,
+            base, period: started, streams, includePhotos: Boolean(camera.capabilities.timeLapsePhotos), signal: controller.signal,
             progress: count => { if (!controller.signal.aborted) images = count; }
           });
           controller.signal.throwIfAborted();
-          range.result = result;
+          if (result.issue && !result.pairs && range.result?.pairs) {
+            range.error = result.issue;
+          } else {
+            range.result = result;
+            range.scanned = started;
+          }
         } catch (error) {
           if (controller.signal.aborted) return;
-          range.result = undefined;
           range.error = scanIssue(error);
         }
       }
-    } finally { if (work === controller) { work = undefined; current = undefined; } }
+    } finally { if (work === controller) { work = undefined; current = undefined; onScanning(false); } }
   }
   onDestroy(() => { stop(); maskRead?.abort(); });
 </script>
@@ -128,6 +181,17 @@
     {#if current !== undefined}<p role="status">{t('hotspot-loading', { count: images })}</p>{/if}
     {#if showMask && maskError}<p class="error" role="alert">{maskError.message}
       {#if maskError.reference}<InfoTip label={t('firmware-reference')} text={maskError.reference}/>{/if}</p>{/if}
+    {#if ranges.some(r => r.result?.pairs)}
+      <div class="scale" role="group" aria-label={t('hotspot-scale')}>
+        <label for={controlId + '-minimum'}>{t('hotspot-minimum')} <output for={controlId + '-minimum'}>{minimum}</output>
+          <input id={controlId + '-minimum'} type="range" min="0" max={maximum - 1} value={minimum} oninput={e => setScale(Number(e.currentTarget.value), maximum)}/>
+        </label>
+        <label for={controlId + '-maximum'}>{t('hotspot-maximum')} <output for={controlId + '-maximum'}>{maximum}</output>
+          <input id={controlId + '-maximum'} type="range" min={minimum + 1} max="255" value={maximum} oninput={e => setScale(minimum, Number(e.currentTarget.value))}/>
+        </label>
+        <InfoTip label={t('hotspot-scale')} text={t('hotspot-scale-help')}/>
+      </div>
+    {/if}
     {#if ranges.some(r => r.result || r.error)}
       <div class="results">
         {#each ranges as range, i (range.id)}
@@ -136,8 +200,11 @@
           {#if map || issue}
             <article class="result">
               {#if ranges.length > 1}<strong>{t('hotspot-period', { n: i + 1 })}</strong>{/if}
+              {#if stale(range) && range.scanned}
+                <p class="notice" role="status">{t('hotspot-outdated', { from: rangeStamp(range.scanned.from), until: rangeStamp(range.scanned.until) })}</p>
+              {/if}
               {#if map?.pairs}
-                <HotspotMap {map} zone={showMask ? zone : undefined} label={t('hotspot-title')}/>
+                <HotspotMap {map} {minimum} {maximum} zone={showMask ? zone : undefined} label={t('hotspot-title')}/>
               {:else if map && !issue && !map.unplaced && !map.truncated}
                 <p role="status">{t(map.frames + map.photos === 1 ? 'hotspot-one-image' : 'hotspot-no-images')}</p>
               {/if}
@@ -155,7 +222,13 @@
 </details>
 
 <style>
-  .hotspots > summary { cursor: pointer; font-weight: bold; }
+  details.hotspots { padding-block: .55rem; }
+  details.hotspots > summary { cursor: pointer; font-weight: bold; min-height: 0; margin: 0; }
+  details.hotspots[open] { padding-block-end: 1rem; }
+  .scale { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; }
+  .scale label { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .25rem .65rem; min-width: 0; }
+  .scale input { width: 100%; grid-column: 1 / -1; }
+  .scale output { font-variant-numeric: tabular-nums; }
   details.hotspots[open] > summary { margin-block-end: 0; min-height: auto; }
   .hotspot-body { display: grid; gap: 1rem; margin-block-start: .75rem; }
   .hotspot-body p { margin: 0; }

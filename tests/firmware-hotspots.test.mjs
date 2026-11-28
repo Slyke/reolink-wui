@@ -60,6 +60,46 @@ test('the scoped photo list includes timed matches and opaque IDs for undated ma
   assert.equal((await list('date=2026-11-18&from=10:31:00&to=10:30:00')).statusCode, 400);
 });
 
+test('recording and gallery reads retry only explicit bridge admission failures', async t => {
+  const fixture = await fixtureBridge({recordings:true});
+  t.after(() => fixture.close());
+  const {app,runtime,seed,signIn,incoming} = await launch({bridges:[fixture.config]});
+  t.after(() => app.close());
+  await seed({username:'reader',admin:true});
+  const headers = await signIn('reader');
+  const camera = await eventually(async () => (await incoming({path:'/cameras',headers})).json().cameras[0]);
+  const bridge = runtime.bridges.get('lab'), original = bridge.api.bind(bridge);
+  let failures, key;
+  const attempts = [];
+  bridge.api = args => {
+    if (!args.path.endsWith('/recordings') && !args.path.endsWith('/time-lapse/photos')) return original(args);
+    attempts.push(args.correlation);
+    if (failures-- > 0) return Promise.resolve(Response.json({errorKey:key,correlation_id:args.correlation},{status:503}));
+    return original(args);
+  };
+  const read = async (path, count, upstreamKey = 'API_READ_BUSY') => {
+    attempts.length = 0; failures = count; key = upstreamKey;
+    return incoming({path:'/cameras/'+camera.id+path+'?date=2026-11-17',headers});
+  };
+  const clips = await read('/recordings',2);
+  assert.equal(clips.statusCode,200,clips.body);
+  assert.ok(clips.json().recordings.length);
+  assert.equal(attempts.length,3);
+  assert.equal(new Set(attempts).size,1);
+  bridge.config.cameraReadRetries = 1;
+  const photos = await read('/time-lapse/photos',3);
+  assert.equal(photos.statusCode,503);
+  assert.equal(photos.json().errorKey,'BRIDGE_READ_BUSY');
+  assert.equal(photos.json().details.bridgeCorrelationId,photos.json().correlationId);
+  assert.equal(attempts.length,2);
+  const other = await read('/recordings',1,'API_DEVICE_UNAVAILABLE');
+  assert.equal(other.json().errorKey,'RECORDING_SEARCH_FAILED');
+  assert.equal(attempts.length,1);
+  bridge.config.cameraReadRetries = 0;
+  assert.equal((await read('/recordings',1)).json().errorKey,'BRIDGE_READ_BUSY');
+  assert.equal(attempts.length,1);
+});
+
 test('firmware packages require a camera grant and CSRF, and replay cannot transfer the package twice',async t=>{
   const fixture=await fixtureBridge({websocket:true});
   t.after(()=>fixture.close());

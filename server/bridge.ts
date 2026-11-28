@@ -12,7 +12,7 @@ import { isLiveStream } from '../shared/playback.js';
 import { settingsGroups, type SettingsGroup } from '../shared/access.js';
 import { correlationPattern, segment } from '../shared/urls.js';
 
-import { eventData, type CameraEvent } from './cameras.js';
+import { eventData, information, type CameraEvent } from './cameras.js';
 import type { EventSource, FeedConnectionFailure, FeedGap } from '../shared/events.js';
 
 type BridgeInterruption = Extract<FeedGap, { cause: 'bridge-connection' }>;
@@ -59,6 +59,16 @@ export class Bridge {
   private inventoryIds?: Map<string, string>;
   private hardwareInventory = new Map<string, { source: string; previous: string; serial?: string }>();
   private inventoryIdentitySupport = false;
+  private unresolved = new Map<string, { stable: string; name: string }>();
+
+  pendingCamera(stable: string) {
+    for (const camera of this.unresolved.values()) if (camera.stable === stable) return camera;
+    return undefined;
+  }
+
+  get waitingForContract() {
+    return Boolean(this.http && this.httpState !== true && !this.bridgeVersion.v1);
+  }
   private readonly allowed = new Set<string>();
   private readonly broker?: BrokerChannel;
   private socket?: SocketChannel;
@@ -530,9 +540,18 @@ export class Bridge {
       )).slice(0, 128);
       const ids = new Map<string,string>();
       const hardware = new Map<string,{ source: string; previous: string; serial?: string }>();
+      const unresolved = new Map<string, { stable: string; name: string }>();
       for (const camera of cameras) {
         if ('identitySource' in camera) {
-          if (camera.stableId === null) continue;
+          if (camera.stableId === null) {
+            // Keep the last verified name for the roster only. The route stays out of ids() and remoteId().
+            const previous = this.unresolved.get(camera.id);
+            const stable = this.hardwareInventory.has(camera.id) ? this.inventoryIds?.get(camera.id) : previous?.stable;
+            if (camera.active !== false && stable) {
+              unresolved.set(camera.id, { stable, name: previous?.name ?? information({ state: this.state(camera.id) }).name ?? camera.id });
+            }
+            continue;
+          }
           if (camera.identitySource === 'uid' && (typeof camera.stableId !== 'string' || !/^[A-Z0-9]{8,40}$/.test(camera.stableId))) throw new Failure('BRIDGE_UNAVAILABLE',502);
           if (camera.identitySource !== 'uid' && camera.identitySource !== 'serial' && camera.identitySource !== 'mac') throw new Failure('BRIDGE_UNAVAILABLE',502);
           hardware.set(camera.id, { source: camera.identitySource,
@@ -567,12 +586,14 @@ export class Bridge {
         }
       }
       const previous = this.inventoryIds;
+      const pendingChanged = unresolved.size !== this.unresolved.size || [...unresolved].some(([route, item]) => this.unresolved.get(route)?.stable !== item.stable);
+      this.unresolved = unresolved;
       this.inventoryFailed = false;
       this.hardwareInventory = hardware;
       this.inventoryIds = ids;
       this.inventoryIdentitySupport = cameras.some(camera => typeof camera.stableId === 'string');
       const topicsChanged = this.broker?.setCameraIds(mqttIds);
-      if (restored || topicsChanged || !previous || ids.size !== previous.size || [...ids].some(([id, stable]) => previous.get(id) !== stable)) {
+      if (restored || topicsChanged || pendingChanged || !previous || ids.size !== previous.size || [...ids].some(([id, stable]) => previous.get(id) !== stable)) {
         this.channel.emit('update', { kind: 'feed' });
       }
       return true;
@@ -671,14 +692,14 @@ export class Bridge {
         return ready;
       }
       await response.body?.cancel();
-      this.updateContract({});
+      if (response.status < 500 && response.status !== 429 && response.status !== 408) this.updateContract({});
       if (response.status !== 404) return false;
       // Older bridges can serve commands and exact MQTT topics without inventory discovery.
       const probe = await request({ link, path: '/livez', signal: AbortSignal.timeout(2000) });
       await probe.body?.cancel();
       return probe.ok;
     } catch {
-      this.updateContract({});
+      // A transport failure provides no new evidence about the bridge's supported APIs.
       return false;
     }
   }

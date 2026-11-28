@@ -61,9 +61,21 @@ test('hotspots scan the whole period, compare stills and toggle the overlay inde
       await route.fulfill({ json: { zone: { width: 2, height: 1, cells: '01', revision: 'a'.repeat(64) } } });
     });
 
+    let releaseListing;
+    const holdListing = new Promise(resolve => { releaseListing = resolve; });
+    await page.route(/\/cameras\/[^/]+\/(recordings|time-lapse\/photos)\?date=/, async route => {
+      await holdListing;
+      await route.continue();
+    });
     await page.goto(origin + '/recordings?camera=' + camera.id + '&date=2026-11-17');
     const panel = page.locator('details.hotspots');
+    await expect(panel.locator('summary')).toBeVisible();
+    const collapsed = await panel.boundingBox(), summary = await panel.locator('summary').boundingBox();
+    expect(collapsed.height - summary.height).toBeLessThan(25);
     await panel.locator('summary').click();
+    releaseListing();
+    await expect(page.locator('.timeline-rail')).toBeVisible();
+    expect(await panel.evaluate(el => Boolean(el.compareDocumentPosition(document.querySelector('.timeline-rail')) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
     const bounds = panel.locator('.bounds');
     await expect(bounds).toHaveCount(1);
     const tooltip = panel.getByRole('button', { name: /about Motion hotspots/i });
@@ -91,11 +103,21 @@ test('hotspots scan the whole period, compare stills and toggle the overlay inde
     expect(colors[0]).toBeGreaterThan(180);
     expect(colors[1]).toBeLessThan(15);
     const reads = videoReads;
+    const fullHeat = panel.getByRole('slider', {name:/Full heat at/});
+    await fullHeat.focus();
+    await fullHeat.press('End');
+    await expect.poll(async () => (await sample())[0]).toBeLessThan(colors[0] - 50);
+    const tuned = await sample();
+    await bounds.getByLabel('End time').fill('12:00:03');
+    await expect(panel.getByText(/Time range changed.*12:00:02/)).toBeVisible();
+    expect(await sample()).toEqual(tuned);
+    await bounds.getByLabel('End time').fill('12:00:02');
+    await expect(panel.getByText(/Time range changed/)).toHaveCount(0);
     await panel.getByRole('checkbox').check();
     await expect(panel.locator('figure svg')).toBeVisible();
     await panel.getByRole('checkbox').uncheck();
     await expect(panel.locator('figure svg')).toHaveCount(0);
-    expect(await sample()).toEqual(colors);
+    expect(await sample()).toEqual(tuned);
     expect(videoReads).toBe(reads);
     expect(maskReads).toBe(1);
 
@@ -116,6 +138,9 @@ test('hotspots scan the whole period, compare stills and toggle the overlay inde
     await panel.getByRole('button', { name: 'Remove period' }).last().click();
     await expect(bounds).toHaveCount(1);
     await expect(panel.locator('canvas')).toHaveCount(1);
+    await page.locator('form.recording-search input[type=date]').fill('2026-11-18');
+    await expect(panel.getByText(/Time range changed.*2026-11-17/)).toBeVisible();
+    expect(await sample()).toEqual(tuned);
   } finally {
     ui?.kill();
     await app.close();

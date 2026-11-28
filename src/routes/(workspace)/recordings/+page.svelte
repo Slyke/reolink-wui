@@ -54,6 +54,7 @@
     return recording && Number.isSafeInteger(offset) ? Math.max(0, Math.min(offset, recordingTime(recording.end) - recordingTime(recording.start))) : 0;
   });
   let highlighted = $state<string>();
+  let scanningHotspots = $state(false);
   let userSelectedDate = false;
   let searchedDay = '';
   let timelineRange = $state<'fit' | 'day'>('fit');
@@ -313,8 +314,16 @@
     };
     void listCameras();
     const access = new EventSource(url('/api/v1/events'));
+    let feedRefresh: ReturnType<typeof setTimeout> | undefined;
+    const onFeed = () => {
+      feedRefresh ??= setTimeout(() => { feedRefresh = undefined; void listCameras(); }, 150);
+    };
+    access.onopen = onFeed;
     access.onmessage = event => {
-      if (JSON.parse(event.data).kind !== 'access-changed') return;
+      const { kind } = JSON.parse(event.data);
+      if (kind === 'feed') { onFeed(); return; }
+      if (kind !== 'access-changed') return;
+      clearTimeout(feedRefresh); feedRefresh = undefined;
       controller?.abort(); listController?.abort();
       previews.close();
       gallery = undefined;
@@ -322,7 +331,7 @@
       cameras = [];
       void listCameras();
     };
-    return () => { request.abort(); controller?.abort(); listController?.abort(); access.close(); };
+    return () => { clearTimeout(feedRefresh); request.abort(); controller?.abort(); listController?.abort(); access.close(); };
   });
 </script>
 
@@ -345,7 +354,10 @@
   {:else}
     <p class="muted">{t('no-cameras')}</p>
   {/if}
-  {#if camera && !canBrowse}<p class="muted">{t('recordings-unavailable')}</p>{/if}
+  {#if camera && !canBrowse}
+    <p class="muted" role="status">{t(camera.identityPending ? 'recordings-identity-pending' : !camera.capabilities.recordingsAllowed
+      ? 'recordings-no-grant' : camera.capabilities.awaitingRecordingContract ? 'recordings-contract-pending' : 'recordings-unavailable')}</p>
+  {/if}
   {#if cameraError}<p role="alert" class="error"><RequestFeedback value={cameraError} failed /></p>{/if}
   {#if linkedClip && !initial && !cameraError && (!camera || !linkedDate || (!loading && listing && listing.date === linkedDate && !recording))}
     <p role="status" class="notice">{t('recording-link-unavailable')}</p>
@@ -395,22 +407,23 @@
     {#if listing?.partial && !loading}<p class="notice">{t('recording-search-partial')}</p>{/if}
     {#if !playbackAvailable && timelineVideos.length}<p class="notice">{t('recording-workspace-unavailable')}</p>{/if}
     {#if photoError}<p role="alert" class="error"><RequestFeedback value={photoError} context={t('timeline-photos-failed')} failed /></p>{/if}
+    {#if date && (playbackAvailable || camera.capabilities.timeLapsePhotos)}
+      {#key camera.id}
+        <RecordingHotspots {camera} {date} onScanning={active => scanningHotspots = active} cameraTime={storage?.cameraTime} groups={listing?.date === date ? listing.recordings : []} photos={gallery?.date === date ? gallery.photos : []}
+          streams={camera.capabilities.recordings && playbackAvailable ? storage?.streams ?? defaultStreams : []}/>
+      {/key}
+    {/if}
     {#if listedDate}
       {#key selected + '/' + listedDate}
         <RecordingTimeline {previews} clock={storage?.cameraTime && clockSample ? {cameraTime:storage.cameraTime,sampledAt:(clockSample.started+clockSample.received)/2} : undefined}
           bind:range={timelineRange} clockWarning={Boolean(clockComparison && !clockComparison.matched)}
           clockHint={clockComparison ? t(clockComparison.matched?'recording-clock-aligned':clockComparison.seconds<0?'recording-clock-behind':'recording-clock-ahead',
             {camera:clockComparison.camera,local:clockComparison.local,duration:clockComparison.duration}) : t('recording-clock-unknown')}
-          warming={!recording} recordings={timelineVideos} photos={timelinePhotos} {undatedCount} date={listedDate} available={Boolean(camera.capabilities.recordingPreview)}
+          warming={!recording && !scanningHotspots} recordings={timelineVideos} photos={timelinePhotos} {undatedCount} date={listedDate} available={Boolean(camera.capabilities.recordingPreview)}
           playable={playbackAvailable} {highlighted} onhover={hover} onselect={select} />
       {/key}
     {/if}
-    {#if listedDate && !loading && !photosLoading && (playbackAvailable || camera.capabilities.timeLapsePhotos)}
-      {#key camera.id + '/' + listedDate}
-        <RecordingHotspots {camera} date={listedDate} groups={timelineVideos} photos={timelinePhotos}
-          streams={camera.capabilities.recordings && playbackAvailable ? storage?.streams ?? defaultStreams : []}/>
-      {/key}
-    {/if}
+
     {#if loading || (photosLoading && !timelineVideos.length && !timelinePhotos.length)}
       <p role="status">{t('recordings-searching')}</p>
     {:else if listing?.recordings.length}

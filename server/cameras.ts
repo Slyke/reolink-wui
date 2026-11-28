@@ -231,6 +231,8 @@ export const capabilities = ({ bridge, remote, grant, proxy = false }: {
     },
     ftpDestination: bridge.has('ftpDestination') && !!deviceOptionAccess('ftp'),
     events: grant.has('events'),
+    recordingsAllowed: grant.has('recordings.view'),
+    awaitingRecordingContract: bridge.waitingForContract,
     recordings: grant.has('recordings.view') && bridge.hasStorage(remote),
     firmware: { read:grant.has('device.firmware.read') && bridge.hasFirmware(remote), write:grant.has('device.firmware.update') && bridge.hasFirmware(remote) },
     storageFormat: grant.has('storage.format') && bridge.hasStorage(remote),

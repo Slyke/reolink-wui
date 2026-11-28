@@ -339,7 +339,8 @@ export class Runtime {
     return rows.flatMap(row => {
       const bridge = this.bridges.get(row.bridge_id);
       const remote = bridge?.remoteId(row.remote_id);
-      return bridge && remote && row.permissions.includes('view') ? [{ row, bridge, remote }] : [];
+      const pending = !remote && bridge?.pendingCamera(row.remote_id);
+      return bridge && (remote || pending) && row.permissions.includes('view') ? [{ row, bridge, remote, pending }] : [];
     }).sort((a, b) => (ranks.get(a.row.id) ?? order.length) - (ranks.get(b.row.id) ?? order.length));
   }
 
@@ -368,11 +369,15 @@ export class Runtime {
       ids.push(alias.id);
       previous.set(alias.camera_id,ids);
     }
-    return rows.map(({ row, bridge, remote }) => ({
-      id: row.id, previousIds: previous.get(row.id), ...information({ state: bridge.state(remote), camera: row, serial: bridge.hardware(remote)?.serial }),
-      availability: available({ bridge, remote }),
-      previewIntervalMs: row.preview_interval_ms, previewPush: bridge.previewPush(remote), refreshOnAlert: row.preview_refresh_on_alert,
-      capabilities: capabilities({ bridge, remote, grant: new Set(row.permissions), proxy: !!row.rtsp_proxy })
-    }));
+    return rows.map(({ row, bridge, remote, pending }) => {
+      const info = information({ state: remote ? bridge.state(remote) : new Map(), camera: row, serial: remote ? bridge.hardware(remote)?.serial : undefined });
+      return {
+        id: row.id, previousIds: previous.get(row.id), ...info, name: pending ? pending.name : info.name,
+        identityPending: Boolean(pending),
+        availability: remote ? available({ bridge, remote }) : { stale: true, online: undefined, updatedAt: undefined },
+        previewIntervalMs: row.preview_interval_ms, previewPush: Boolean(remote && bridge.previewPush(remote)), refreshOnAlert: row.preview_refresh_on_alert,
+        capabilities: capabilities({ bridge, remote: remote ?? '', grant: new Set(remote ? row.permissions : []), proxy: Boolean(remote && row.rtsp_proxy) })
+      };
+    });
   }
 }
