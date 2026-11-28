@@ -86,12 +86,17 @@ export const recordingRoutes = ({ api, path, runtime }: { api: FastifyInstance; 
       search:'?'+new URLSearchParams({date,...window}), correlation, signal, schema:recordingPhotos, failureKey:'RECORDING_SEARCH_FAILED',
       limit:6 * 1024 * 1024, timeoutMs:65_000});
   api.get<{ Params: {id:string} }>(root + '/time-lapse/photos', async request => {
-    const {date} = input({schema:photoDate,value:request.query});
+    const clock = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/);
+    const {date,from,to} = input({schema:photoDate.extend({from:clock.optional(),to:clock.optional()})
+      .refine(q => (q.from === undefined && q.to === undefined) || (q.from !== undefined && q.to !== undefined && q.from <= q.to)),value:request.query});
     const {bridge,row} = await photoCamera(request,request.params.id);
-    const {photos} = await listPhotos(bridge,row,date,request.id);
+    const {photos} = await listPhotos(bridge,row,date,request.id,from && to ? {from,to} : undefined);
     const active = await photoCamera(request,row.id);
     if (active.bridge !== bridge || active.row.routeId !== row.routeId || active.row.remote_id !== row.remote_id) throw new Failure('CAMERA_UNKNOWN',404);
-    return {date, undatedCount:photos.filter(p => p.capturedAt === null).length, photos:photos.flatMap(({id,capturedAt}) => capturedAt?.startsWith(date+'T') ? [{id,capturedAt}] : [])};
+    const undated = photos.filter(p => p.capturedAt === null);
+    return {date, undatedCount:undated.length, ...(from ? {undatedIds:undated.map(p => p.id)} : {}),
+      photos:photos.flatMap(({id,capturedAt}) => capturedAt?.startsWith(date+'T')
+        && (!from || !to || (capturedAt.slice(11) >= from && capturedAt.slice(11) <= to)) ? [{id,capturedAt}] : [])};
   });
   let activePhotoLookups = 0;
   api.get<{Params:{id:string}}>(root + '/time-lapse/photos/nearest',async (request,reply) => {

@@ -1,28 +1,63 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { groupRecordings, recordingTime } from '../dist/shared/recording-groups.js';
-import { accumulateChange, sampleDates, sampleWindows } from '../dist/shared/hotspots.js';
+import { accumulateChange, locatePhotoTimes, periodDays, recordingSpans } from '../dist/shared/hotspots.js';
 import { launch, fixtureBridge, eventually, uuid } from './support.mjs';
 
-test('hotspot frame pairs stay inside the requested period and never double-count short clips',()=>{
-  const start='2026-11-24T22:00:00';
-  const groups=groupRecordings({recordings:[
-    {id:'low',stream:'sub',start,end:'2026-11-24T22:00:05'},
-    {id:'high',stream:'main',start,end:'2026-11-24T22:00:05'}
-  ]});
-  const from=recordingTime(start);
-  const picks=sampleWindows(groups,{from:from+100,to:from+4900});
-  assert.equal(picks.length,2);
-  const offsets=picks.flatMap(p=>p.offsets);
-  assert.deepEqual(offsets,[...new Set(offsets)].sort((a,b)=>a-b));
-  assert.ok(picks.every(p=>p.recording.id==='low'));
-  assert.ok(offsets[0]>=100 && offsets.at(-1)<4900);
-  assert.deepEqual(sampleWindows(groups,{from:from+6000,to:from+9000}),[]);
-  const dates=sampleDates({from,to:from+16*86400000});
-  assert.equal(dates.length,6);assert.equal(dates[0],'2026-11-24');assert.equal(dates.at(-1),'2026-12-10');
-  const before=new Uint8ClampedArray([20,20,20,255,80,80,80,255]);
-  const after=new Uint8ClampedArray([40,40,40,255,80,80,80,255]);
-  const sum=new Float32Array(2);accumulateChange(before,after,sum);assert.deepEqual([...sum],[20,0]);
+test('hotspots include each day and avoid counting overlapping stream coverage twice', () => {
+  const date = '2026-11-24T22:00:';
+  const clip = (id, stream, start, end) => ({ id, stream, start: date + start, end: date + end });
+  const groups = groupRecordings({ recordings: [
+    clip('fluent', 'sub', '01', '10'), clip('clear', 'main', '00', '11'), clip('next', 'main', '10', '16')
+  ] });
+  const start = recordingTime(date + '00');
+  const spans = recordingSpans(groups, { from: start + 500, until: start + 13_000 });
+  assert.deepEqual(spans.map(s => [s.clip.id, s.from - start, s.end - start]), [
+    ['clear', 500, 1000], ['fluent', 1000, 10_000], ['next', 10_000, 13_001]
+  ]);
+  const days = [...periodDays({ from: start, until: start + 16 * 86_400_000 })];
+  assert.equal(days.length, 17);
+  assert.equal(days[0].from, start);
+  assert.equal(days.at(-1).until, start + 16 * 86_400_000);
+  assert.equal(days[1].from, days[0].until + 1);
+  assert.equal(days.at(-1).date, '2026-12-10');
+});
+
+test('heat accumulates an intermediate brightness change even with identical endpoints', () => {
+  const dark = new Uint8ClampedArray([0, 0, 0, 255, 80, 80, 80, 255]);
+  const light = new Uint8ClampedArray([100, 100, 100, 255, 80, 80, 80, 255]);
+  const sum = new Float64Array(2);
+  accumulateChange(dark, light, sum);
+  accumulateChange(light, dark, sum);
+  assert.deepEqual([...sum], [200, 0]);
+});
+
+test('time-filtering cameras can locate JPEGs and ignored time filters never assign arbitrary timestamps', async () => {
+  const all = new Map([['a', 1], ['b', 4], ['c', 4], ['d', 6]]);
+  const search = async (from, to) => [...all].filter(([, t]) => t >= from && t <= to).map(([id]) => id).concat('untimed');
+  const found = await locatePhotoTimes([...all.keys(), 'untimed'], 0, 7, search);
+  assert.deepEqual(found, all);
+  assert.deepEqual([...await locatePhotoTimes(['untimed'], 2, 2, search)], []);
+});
+
+test('the scoped photo list includes timed matches and opaque IDs for undated matches', async t => {
+  const bridge = await fixtureBridge({recordings:true});
+  t.after(() => bridge.close());
+  const {app, seed, signIn, incoming} = await launch({bridges:[bridge.config]});
+  t.after(() => app.close());
+  await seed({username:'observer', admin:true});
+  const headers = await signIn('observer');
+  const camera = await eventually(async () => (await incoming({path:'/cameras',headers})).json().cameras[0]);
+  const list = query => incoming({path:'/cameras/' + camera.id + '/time-lapse/photos?' + query,headers});
+  const full = await list('date=2026-11-17');
+  assert.equal(full.json().photos.length, 2);
+  assert.equal('undatedIds' in full.json(), false);
+  const filtered = await list('date=2026-11-17&from=09:14:00&to=09:16:00');
+  assert.equal(filtered.json().photos[0].capturedAt, '2026-11-17T09:15:00');
+  assert.equal(filtered.json().photos.length, 1);
+  assert.deepEqual((await list('date=2026-11-18&from=10:30:00&to=10:30:00')).json().undatedIds, ['3'.repeat(64)]);
+  assert.equal((await list('date=2026-11-18&from=10:31:00')).statusCode, 400);
+  assert.equal((await list('date=2026-11-18&from=10:31:00&to=10:30:00')).statusCode, 400);
 });
 
 test('firmware packages require a camera grant and CSRF, and replay cannot transfer the package twice',async t=>{

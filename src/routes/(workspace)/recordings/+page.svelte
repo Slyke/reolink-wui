@@ -391,8 +391,11 @@
           playable={playbackAvailable} {highlighted} onhover={hover} onselect={select} />
       {/key}
     {/if}
-    {#if camera.capabilities.recordings && playbackAvailable && listing}
-      {#key camera.id+'/'+listing.date}<RecordingHotspots {camera} date={listing.date} groups={listing.recordings}/>{/key}
+    {#if listedDate && !loading && !photosLoading && (playbackAvailable || camera.capabilities.timeLapsePhotos)}
+      {#key camera.id + '/' + listedDate}
+        <RecordingHotspots {camera} date={listedDate} groups={timelineVideos} photos={timelinePhotos}
+          streams={camera.capabilities.recordings && playbackAvailable ? storage?.streams ?? defaultStreams : []}/>
+      {/key}
     {/if}
     {#if loading || (photosLoading && !timelineVideos.length && !timelinePhotos.length)}
       <p role="status">{t('recordings-searching')}</p>
