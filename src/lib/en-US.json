@@ -920,7 +920,7 @@
   "reolink-wui-recording-oldest-first": "Oldest first",
   "reolink-wui-recording-clock-label": "Camera clock difference",
   "reolink-wui-recording-clock-drift-label": "Camera clock drift",
-  "reolink-wui-recording-clock-aligned": "Clocks agree within the timing of this check. Camera {$camera} · This device {$local}.",
+  "reolink-wui-recording-clock-aligned": "Clocks are within 1 minute of each other. Camera {$camera} · This device {$local}.",
   "reolink-wui-recording-clock-behind": "The camera is {$duration} behind this device. Camera {$camera} · This device {$local}.",
   "reolink-wui-recording-clock-ahead": "The camera is {$duration} ahead of this device. Camera {$camera} · This device {$local}.",
   "reolink-wui-recording-clock-unknown": "A camera clock reading is unavailable.",

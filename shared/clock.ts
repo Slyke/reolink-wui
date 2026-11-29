@@ -102,8 +102,7 @@ export function compareClocks(camera:string, started:number, received:number) {
   const midpoint=(started+received)/2;
   const local=wallAtOffset(midpoint,-new Date(midpoint).getTimezoneOffset());
   const seconds=(Date.parse(camera+'Z')-Date.parse(local+'Z'))/1000;
-  const tolerance=Math.max(1,Math.ceil((received-started)/2000));
-  const matched=Math.abs(seconds)<=tolerance;
+  const matched=Math.abs(seconds)<=60;
   const display=(stamp:string)=>camera.slice(0,10)===local.slice(0,10)?stamp.slice(11):stamp.replace('T',' ');
   const absolute=Math.abs(seconds);
   const duration=[Math.floor(absolute/3600),Math.floor(absolute/60)%60,absolute%60].map(n=>String(n).padStart(2,'0')).join(':');

@@ -9,10 +9,10 @@
   import type { RecordingPreviews } from './recording-previews.js';
   import { recordingTime, type RecordingGroup } from '../../shared/recording-groups.js';
 
-  let { previews, warming, recordings, photos, undatedCount, date, available, playable, highlighted, onhover, onselect, clockHint, clockWarning, clock, range = $bindable('fit') }: {
+  let { previews, warming, recordings, photos, undatedCount, date, available, playable, highlighted, onhover, onselect, clockHint, clockState, clock, range = $bindable('fit') }: {
     previews: RecordingPreviews; warming: boolean; recordings: RecordingGroup[]; photos: TimelinePhoto[]; undatedCount:number; date: string; available: boolean; playable: boolean;
     clock?: {cameraTime:string;sampledAt:number}; range?: 'fit' | 'day';
-    highlighted?: string; clockHint:string; clockWarning:boolean; onhover: (id?: string) => void; onselect: (item: RecordingGroup, offsetMs: number) => void;
+    highlighted?: string; clockHint:string; clockState:'aligned' | 'drift' | 'unknown'; onhover: (id?: string) => void; onselect: (item: RecordingGroup, offsetMs: number) => void;
   } = $props();
   const day = $derived(recordingTime(date + 'T00:00:00'));
   const index = $derived(timelineIndex(recordings,photos));
@@ -172,8 +172,8 @@
 
 <svelte:document bind:visibilityState={visibility} onpointerdown={outside} onkeydown={event => {if (event.key === 'Escape' && pinned) clear();}} />
 <div class="recording-timeline stack">
-  <div class="row between"><div class="field-heading timeline-title"><h3>{t('recording-timeline')}</h3>
-      <InfoTip label={t(clockWarning?'recording-clock-drift-label':'recording-clock-label')} text={clockHint} warning={clockWarning} />
+  <div class="row between"><div class="field-heading timeline-title" data-clock-state={clockState}><h3>{t('recording-timeline')}</h3>
+      <InfoTip label={t(clockState === 'drift' ? 'recording-clock-drift-label' : 'recording-clock-label')} text={clockHint} warning={clockState === 'drift'} />
     </div>
     <select class="timeline-range" aria-label={t('recording-timeline-range')} bind:value={range} onchange={clear}>
       <option value="fit">{t('recording-timeline-fit')}</option><option value="day">{t('recording-timeline-day')}</option>

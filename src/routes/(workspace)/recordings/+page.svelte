@@ -432,7 +432,7 @@
     {#if listedDate}
       {#key selected + '/' + listedDate}
         <RecordingTimeline {previews} clock={storage?.cameraTime && clockSample ? {cameraTime:storage.cameraTime,sampledAt:(clockSample.started+clockSample.received)/2} : undefined}
-          bind:range={timelineRange} clockWarning={Boolean(clockComparison && !clockComparison.matched)}
+          bind:range={timelineRange} clockState={clockComparison ? (clockComparison.matched ? 'aligned' : 'drift') : 'unknown'}
           clockHint={clockComparison ? t(clockComparison.matched?'recording-clock-aligned':clockComparison.seconds<0?'recording-clock-behind':'recording-clock-ahead',
             {camera:clockComparison.camera,local:clockComparison.local,duration:clockComparison.duration}) : t('recording-clock-unknown')}
           warming={!recording && !scanningHotspots} recordings={timelineVideos} photos={timelinePhotos} {undatedCount} date={listedDate} available={Boolean(camera.capabilities.recordingPreview)}

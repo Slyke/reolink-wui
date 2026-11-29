@@ -30,13 +30,24 @@ test('recurring DST rules encode local transition times in both hemispheres and 
   assert.equal(deviceClockZone(now,ms=>ms<Date.UTC(2030,0,1)?newYork(ms):-300),undefined);
 });
 
-test('timeline uses browser wall time, dates across midnight and uncertainty of the sample',()=>{
+test('timeline compares browser wall time at the request midpoint across midnight',()=>{
   const base=new Date(2026,10,20,0,15,0).getTime(), offset=-new Date(base).getTimezoneOffset();
   const reported=(seconds)=>wallAtOffset(base+seconds*1000,offset);
   assert.equal(compareClocks(reported(-1),base,base+40).matched,true);
   const behind=compareClocks(reported(-3600),base-100,base+100);
   assert.equal(behind.seconds,-3600);assert.equal(behind.duration,'01:00:00');
   assert.equal(behind.camera,'2026-11-19 23:15:00');assert.equal(behind.local,'2026-11-20 00:15:00');
-  assert.equal(compareClocks(reported(2),base,base+20).matched,false);
-  assert.equal(compareClocks(reported(2),base-2100,base+2100).matched,true);
+  assert.equal(compareClocks(reported(2),base,base+4000).seconds,0);
+});
+
+test('recording clock tolerance is one minute inclusive in either direction',()=>{
+  const base=new Date(2026,10,29,3,6,51).getTime(), offset=-new Date(base).getTimezoneOffset();
+  for(const delay of [0,20,130_000]) {
+    for(const seconds of [-334,-61,-60,-59,0,59,60,61,334]) {
+      const reading=wallAtOffset(base+seconds*1000,offset);
+      const sample=compareClocks(reading,base-delay/2,base+delay/2);
+      assert.equal(sample.seconds,seconds);
+      assert.equal(sample.matched,Math.abs(seconds)<=60);
+    }
+  }
 });

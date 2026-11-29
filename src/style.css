@@ -378,8 +378,9 @@ button.info-button { border-radius: 50%; width: 1.35rem; height: 1.35rem; min-he
 .recording-list-controls > .muted { margin-inline-start: auto; }
 .recording-card[data-highlighted="true"], .recordings-table tr[data-highlighted="true"] { background: var(--color-start-fill); outline: 2px solid var(--color-start); outline-offset: -2px; }
 .recording-timeline { padding-block: .5rem; }
-.timeline-title .info-button { color: light-dark(#9a4700,#ffa347); border-color: currentColor; }
-.timeline-title .info-button:is(:hover,:focus-visible) { color: light-dark(#783500,#ffc187); }
+.timeline-title[data-clock-state='aligned'] { --clock-ink: var(--feedback-green); }
+.timeline-title[data-clock-state='drift'] { --clock-ink: light-dark(#a83210, #ff8057); }
+.timeline-title[data-clock-state] .info-button { color: var(--clock-ink, var(--color-text-muted)); border-color: currentColor; }
 .timeline-legend { gap: .4rem; font-size: .85rem; color: var(--color-text-muted); }
 .timeline-key { display: inline-block; width: .8rem; height: .8rem; border: 1px solid var(--color-border); background: var(--color-panel); }
 .timeline-key.busy { background: var(--color-start); }
@@ -439,8 +440,8 @@ dialog.workspace-drawer {
   .mast-inner .workspace-nav, .mast-inner .mast-account { display: none; }
 }
 
+.request-feedback, .timeline-title { --feedback-green: light-dark(#146737, #68e69b); }
 .request-feedback {
-  --feedback-green: light-dark(#146737, #68e69b);
   --feedback-red: light-dark(#ac2036, #ff858c);
   --feedback-blue: light-dark(#174fa6, #79c6ff);
   --feedback-reference: var(--feedback-blue);
