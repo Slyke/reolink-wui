@@ -528,8 +528,12 @@ test('preset shortcuts take a fresh photo after reported arrival and newer motio
   assert.equal((await savePrefs()).statusCode,200);
   assert.deepEqual((await ptz({op:'list_presets'})).json().data.preferences.order,[3,2]);
   assert.equal((await shoot(99)).json().reason,'PTZ_PRESET_MISSING');
+  bridge.failSnapshots('SNAPSHOT_CAPTURE_BUSY');
   const photo = await shoot(2);
   assert.equal(photo.headers['content-type'],'image/png',photo.body);
+  assert.equal(bridge.snapshotIds.length,2);
+  assert.equal(new Set(bridge.snapshotIds).size,2);
+  assert.equal(bridge.requests.filter(request=>request.action?.op==='goto_preset').length,1);
   assert.deepEqual(photo.rawPayload,png());
   const returns=()=>bridge.requests.filter(entry=>entry.action?.op==='goto_preset' && entry.action?.preset_id===3).length;
   await eventually(()=>returns()===1,3500);
@@ -546,6 +550,61 @@ test('preset shortcuts take a fresh photo after reported arrival and newer motio
   await seed({username:'preset-viewer',admin:false});
   const viewer=await signIn('preset-viewer');
   assert.equal((await incoming({path:base+'/preset-snapshot',method:'POST',headers:viewer,payload:{operationId:uuid(),presetId:2}})).statusCode,403);
+});
+
+test('a busy preset capture refreshes the bridge preview after a single move', async t => {
+  const bridge = await fixtureBridge({capture:true,previewCameras:['alpha']});
+  t.after(()=>bridge.close());
+  const {app,runtime,incoming,seed,signIn} = await launch({bridges:[bridge.config]});
+  t.after(()=>app.close());
+  await seed({username:'preset-busy',admin:true});
+  const headers = await signIn('preset-busy');
+  await eventually(()=>runtime.bridges.get('lab').feedReady);
+  const [camera] = await runtime.sql.query("SELECT id FROM cameras WHERE remote_id='alpha'");
+  bridge.failSnapshots('SNAPSHOT_CAPTURE_BUSY');
+  const path = '/cameras/'+camera.id+'/ptz/preset-snapshot';
+  const photo = await incoming({path,method:'POST',headers,payload:{operationId:uuid(),presetId:2}});
+  assert.equal(photo.headers['content-type'],'image/jpeg',photo.body);
+  assert.equal(photo.rawPayload.readUInt16BE(0),0xffd8);
+  assert.equal(bridge.snapshotIds.length,1);
+  assert.deepEqual(bridge.previewRequests.map(p=>[p.camera,p.refresh]),[['alpha',true]]);
+  assert.equal(bridge.requests.filter(r=>r.action?.op==='goto_preset').length,1);
+});
+
+test('preset feedback distinguishes a stationary unknown target from a failed or busy capture after arrival', async t => {
+  const bridge = await fixtureBridge({capture:true});
+  t.after(()=>bridge.close());
+  const {app,runtime,incoming,seed,signIn} = await launch({bridges:[bridge.config]});
+  t.after(()=>app.close());
+  await seed({username:'preset-feedback',admin:true});
+  const headers = await signIn('preset-feedback');
+  await eventually(()=>runtime.bridges.get('lab').feedReady);
+  const [camera] = await runtime.sql.query("SELECT id FROM cameras WHERE remote_id='alpha'");
+  const path = '/cameras/'+camera.id+'/ptz/preset-snapshot';
+  const shoot = (presetId,operationId=uuid())=>incoming({path,method:'POST',headers,payload:{operationId,presetId}});
+  bridge.setPresetList([[1,'Stationary'],[2,'Default']]);
+  const stationary = (await shoot(1)).json();
+  assert.equal(stationary.outcome,'unverified');
+  assert.equal(stationary.reason,'PTZ_PRESET_POSITION_UNKNOWN');
+  assert.equal(bridge.snapshotIds.length,0);
+  assert.deepEqual(await runtime.sql.query('SELECT slot FROM preset_positions WHERE camera=$1',camera.id),[]);
+
+  for (const [errors, reason] of [
+    [Array(3).fill('SNAPSHOT_CAPTURE_BUSY'),'PTZ_PRESET_CAPTURE_BUSY'],
+    [['SNAPSHOT_CAPTURE_FAILED'],'PTZ_PRESET_CAPTURE_FAILED']
+  ]) {
+    bridge.failSnapshots(...errors);
+    const count = bridge.snapshotIds.length;
+    const moves = () => bridge.requests.filter(r=>r.action?.op==='goto_preset').length;
+    const before = moves(), operationId = uuid();
+    const outcome = (await shoot(2,operationId)).json();
+    assert.equal(outcome.outcome,'unverified');
+    assert.equal(outcome.reason,reason);
+    assert.ok(outcome.bridgeCorrelationId);
+    assert.equal((await shoot(2,operationId)).json().reason,reason);
+    assert.equal(bridge.snapshotIds.length-count,errors.length);
+    assert.equal(moves()-before,1);
+  }
 });
 
 test('PTZ distinguishes a confirmed stop from an unknown stop and reports when another position read is due', async t => {

@@ -137,7 +137,7 @@ export const fixtureBroker = async () => {
 };
 
 export const fixtureBridge = async ({ previewCameras = [], capture = false, websocket = false, recordings = false, recordingCount = 1, metadataPages = false, previewNotifications = false, apiEvents = false, token = serviceToken, namePrefix = '', imageSettings = true, recordingSettings = true, manageAccounts = true, fixedCameras = [], enrollmentTargets, enrollmentAddress, terminate = true, terminationOptions = terminate } = {}) => {
-  const previewRequests = [], recordingRequests = [];
+  const previewRequests = [], recordingRequests = [], snapshotIds = [], snapshotFailures = [];
   let previewJpeg = jpeg, previewRevision = 0;
   let led = false;
   let motion = true;
@@ -301,6 +301,12 @@ export const fixtureBridge = async ({ previewCameras = [], capture = false, webs
       if (received !== topic) return;
       const { id, command } = JSON.parse(payload);
       if (command.setting !== 'snapshot') return;
+      snapshotIds.push(id);
+      const errorKey = snapshotFailures.shift();
+      if (errorKey) {
+        void broker.client.publishAsync(baseTopic + '/alpha/command/result',JSON.stringify({id,ok:false,errorKey,correlation_id:uuid()}));
+        return;
+      }
       void broker.client.publishAsync(baseTopic + '/alpha/command/result', JSON.stringify({ id, ok:true, result:{
         content_type:'image/png', encoding:'base64', width:1, height:1, data_base64:png().toString('base64')
       } }));
@@ -751,7 +757,8 @@ export const fixtureBridge = async ({ previewCameras = [], capture = false, webs
       id:'lab', label:'Fixture bridge', cameraIds:['alpha','beta'], commands:'http', events:'mqtt', ...(capture && {capture:'mqtt'}),
       http:{url:root,token:token}, mqtt:{url:broker.url,baseTopic}, callbacks:{fixture:root+'/callback'}
     },
-    correlations, requests, terminations, previewRequests, recordingRequests,
+    correlations, requests, terminations, previewRequests, recordingRequests, snapshotIds,
+    failSnapshots: (...keys) => snapshotFailures.push(...keys),
     holdMediaUntil: gate => { mediaStartGate = gate; },
     delayNextPreset: () => {delayNextPreset = true;},
     setPresetList: entries => { presets.clear(); for (const [id,name] of entries) presets.set(id,name); },

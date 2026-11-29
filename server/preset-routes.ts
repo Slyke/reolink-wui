@@ -92,13 +92,36 @@ export function presetRoutes({ api, cameras, runtime, sendOutcome }: {
     };
     const stillCurrent = async () => !closing && (await runtime.sql.query('SELECT id FROM cameras WHERE id=$1 AND ptz_intent=$2',row.id,operationId)).length > 0;
     const takePhoto = async (): Promise<ActionResult<PresetPhoto>> => {
-      if (bridge.canCapture(row.routeId)) {
-        const response = await bridge.command({id:randomUUID(),camera:row.routeId,stableId:row.remote_id,correlation,command:{setting:'snapshot'},capture:true});
-        return {...result({reply:response,write:false}),data:response.ok === true ? {image:validatePng({result:response.result}),type:'image/png'} : undefined};
+      let bridgeCorrelationId: string | undefined;
+      const failed = (cause: unknown): ActionResult<PresetPhoto> => {
+        recordError({key:'PTZ_PRESET_CAPTURE_FAILED',caller:'presets::capture',correlationId:correlation,
+          context:{camera:row.id,preset:presetId,bridgeCorrelationId,cause:typeof cause === 'string' ? cause : undefined}});
+        return {outcome:'unverified',reason:'PTZ_PRESET_CAPTURE_FAILED',bridgeCorrelationId};
+      };
+      for (const waitMs of [0, 400, 900]) {
+        if (waitMs) await delay(waitMs);
+        if (!await stillCurrent()) return {outcome:'rejected',reason:'PTZ_CANCELLED'};
+        try {
+          // After a busy PNG capture, the fresh preview endpoint can queue for a camera slot.
+          if (!bridge.canCapture(row.routeId) || (waitMs > 0 && bridge.hasPreview(row.routeId))) {
+            const {frame} = await bridgePreview({bridge,row,correlation,refresh:true});
+            if (!frame) return failed('SNAPSHOT_INVALID');
+            return {outcome:'confirmed',data:{image:frame,type:'image/jpeg'}};
+          }
+          const response = await bridge.command({id:randomUUID(),camera:row.routeId,stableId:row.remote_id,
+            correlation,command:{setting:'snapshot'},capture:true});
+          const state = result({reply:response,write:false});
+          bridgeCorrelationId = state.bridgeCorrelationId;
+          if (response.ok === true) return {...state,data:{image:validatePng({result:response.result}),type:'image/png'}};
+          if (response.errorKey !== 'SNAPSHOT_CAPTURE_BUSY') return failed(response.errorKey);
+          recordError({key:'SNAPSHOT_CAPTURE_BUSY',caller:'presets::capture',correlationId:correlation,
+            context:{camera:row.id,preset:presetId,bridgeCorrelationId}});
+        } catch (error) {
+          if (error instanceof Failure) bridgeCorrelationId = error.details?.bridgeCorrelationId ?? bridgeCorrelationId;
+          return failed(error instanceof Failure ? error.key : 'CAPTURE_EXCEPTION');
+        }
       }
-      const {frame} = await bridgePreview({bridge,row,correlation,refresh:true});
-      if (!frame) throw new Failure('SNAPSHOT_INVALID',502);
-      return {outcome:'confirmed',data:{image:frame,type:'image/jpeg'}};
+      return {outcome:'unverified',reason:'PTZ_PRESET_CAPTURE_BUSY',bridgeCorrelationId};
     };
     const operation = await runtime.ops.run<PresetPhoto>({id:operationId,actor,resource:row.id,action:'ptz.preset_snapshot',input:presetId,correlation,
       serialized:true,reconcileGroup:'ptz',execute:async ():Promise<ActionResult<PresetPhoto>> => {
@@ -132,16 +155,19 @@ export function presetRoutes({ api, cameras, runtime, sendOutcome }: {
           if (!saved) await rememberPresetPosition(runtime.sql,row.id,presetId,preset.name ?? '',position);
           const prefs = readPresetPreferences(row.ptz_preferences);
           try {
-            return await takePhoto();
+            const photo = await takePhoto();
+            if (!await stillCurrent()) return {outcome:'rejected',reason:'PTZ_CANCELLED'};
+            return photo;
           } finally {
             if (prefs.returnPreset !== null && prefs.returnPreset !== presetId && presets.some(item=>item.id === prefs.returnPreset) && await stillCurrent()) {
               scheduleReturn(row.id,actor,operationId,prefs.returnPreset,prefs.returnSeconds,correlation);
             }
           }
         }
-        recordError({key:'PTZ_ARRIVAL_UNVERIFIED',caller:'presets::arrival',correlationId:correlation,
+        const reason = !saved && !moved && stable >= 3 ? 'PTZ_PRESET_POSITION_UNKNOWN' : 'PTZ_ARRIVAL_UNVERIFIED';
+        recordError({key:reason,caller:'presets::arrival',correlationId:correlation,
           context:{camera:row.id,preset:presetId,knownTarget:!!saved,moved,stableSamples:stable,origin,last,target:saved?.position}});
-        return {outcome:'unverified',reason:'PTZ_ARRIVAL_UNVERIFIED',bridgeCorrelationId:result({reply:move,write:true}).bridgeCorrelationId};
+        return {outcome:'unverified',reason,bridgeCorrelationId:result({reply:move,write:true}).bridgeCorrelationId};
       }});
     if (!operation.data) return sendOutcome({reply,value:operation});
     const { image, type } = operation.data;

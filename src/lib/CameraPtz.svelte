@@ -282,58 +282,61 @@
           </div>
         {/if}
       </div>
-      {#if ptz.read && ptz.write && ptz.presets}
-        <details class="ptz-save"><summary>{t('preset-options')}</summary>
-          <form class="stack" onsubmit={e => { e.preventDefault(); void savePreferences(); }}>
-            <ol class="preset-order" aria-label={t('preset-order')}>
-              {#each ordered as item,i (item.id)}
-                <li><span>{item.id} · {item.name ?? item.id}</span><div class="row">
-                  <button type="button" aria-label={t('preset-earlier',{id:item.id})} disabled={busy || i===0} onclick={()=>reorder(i,-1)}>↑</button>
-                  <button type="button" aria-label={t('preset-later',{id:item.id})} disabled={busy || i===ordered.length-1} onclick={()=>reorder(i,1)}>↓</button>
-                </div></li>
-              {/each}
-            </ol>
-            <label>{t('preset-go-back')}<select bind:value={preferences.returnPreset}>
-              <option value={null}>{t('preset-stay')}</option>
-              {#each ordered as item}<option value={item.id}>{item.id} · {item.name ?? item.id}</option>{/each}
-            </select></label>
-            {#if preferences.returnPreset !== null}
-              <label>{t('preset-return-delay')}<input type="number" min="1" max="86400" step="1" required bind:value={preferences.returnSeconds} /></label>
-            {/if}
-            <button class="primary" disabled={busy}>{t('save')}</button>
-          </form>
-        </details>
-      {/if}
-      {#if ptz.write && ptz.savePresets}
-        <details class="ptz-save"><summary>{t('preset-save-disclosure')}</summary>
-        <form class="stack" onsubmit={e => { e.preventDefault(); if (canSave) void action({op:'save_preset',preset_id:slot,name:name.trim(),replace:presets.some(item => item.id === slot)}); }}>
-          <div class="form-grid">
-            <label>{t('preset-slot')}<input type="number" min="0" max="255" bind:value={slot} required /></label>
-            <label>{t('preset-name')}<input bind:value={name} maxlength="32" required /></label>
-          </div>
-          <button disabled={!online || busy || recovering || !canSave}>{t(presets.some(item => item.id === slot) ? 'preset-replace' : 'preset-save')}</button>
-        </form>
-        </details>
-      {/if}
       {#if ptz.write && ptz.zoom}
         <div class="row">
           <label>{t('zoom')}<input type="number" bind:value={zoom} min={ptz.zoom.min} max={ptz.zoom.max} /></label>
           <button disabled={!online || busy || recovering || zoom === undefined} onclick={() => action({op:'set_zoom',position:zoom})}>{t('set-zoom')}</button>
         </div>
       {/if}
-      {@const pos = reportedPosition?.receivedAt && position?.receivedAt && reportedPosition.receivedAt > position.receivedAt ? reportedPosition : position ?? reportedPosition}
-      {#if ptz.read}
-        <p class="muted ptz-position">{t('position')} · {pos?.position.pan ?? t('empty-value')}, {pos?.position.tilt ?? t('empty-value')}, {pos?.position.zoom.position ?? t('empty-value')}
-          {#if pos?.receivedAt} · {formatLocalTime(new Date(pos.receivedAt))}{/if}
-        </p>
-      {/if}
-    {/if}
-    {#if ptz.supported}
-      <div class="ptz-feedback" role="status" aria-label={t('ptz-command-status')} aria-atomic="true">
-        <strong>{t('ptz-command-status')}</strong>
-        <span class:error={!!error}><RequestFeedback value={error || message || t('ptz-no-command')} failed={!!error} /></span>
-        {#if recovering}<span> {t('ptz-recovering')}</span>{/if}
-      </div>
+      <details class="ptz-details">
+        <summary>{t('presets-and-status')}</summary>
+        <div class="stack">
+          {#if ptz.read && ptz.write && ptz.presets}
+            <details class="ptz-save"><summary>{t('preset-options')}</summary>
+              <form class="stack" onsubmit={e => { e.preventDefault(); void savePreferences(); }}>
+                <ol class="preset-order" aria-label={t('preset-order')}>
+                  {#each ordered as item,i (item.id)}
+                    <li><span>{item.id} · {item.name ?? item.id}</span><div class="row">
+                      <button type="button" aria-label={t('preset-earlier',{id:item.id})} disabled={busy || i===0} onclick={()=>reorder(i,-1)}>↑</button>
+                      <button type="button" aria-label={t('preset-later',{id:item.id})} disabled={busy || i===ordered.length-1} onclick={()=>reorder(i,1)}>↓</button>
+                    </div></li>
+                  {/each}
+                </ol>
+                <label>{t('preset-go-back')}<select bind:value={preferences.returnPreset}>
+                  <option value={null}>{t('preset-stay')}</option>
+                  {#each ordered as item}<option value={item.id}>{item.id} · {item.name ?? item.id}</option>{/each}
+                </select></label>
+                {#if preferences.returnPreset !== null}
+                  <label>{t('preset-return-delay')}<input type="number" min="1" max="86400" step="1" required bind:value={preferences.returnSeconds} /></label>
+                {/if}
+                <button class="primary" disabled={busy}>{t('save')}</button>
+              </form>
+            </details>
+          {/if}
+          {#if ptz.write && ptz.savePresets}
+            <details class="ptz-save"><summary>{t('preset-save-disclosure')}</summary>
+              <form class="stack" onsubmit={e => { e.preventDefault(); if (canSave) void action({op:'save_preset',preset_id:slot,name:name.trim(),replace:presets.some(item => item.id === slot)}); }}>
+                <div class="form-grid">
+                  <label>{t('preset-slot')}<input type="number" min="0" max="255" bind:value={slot} required /></label>
+                  <label>{t('preset-name')}<input bind:value={name} maxlength="32" required /></label>
+                </div>
+                <button disabled={!online || busy || recovering || !canSave}>{t(presets.some(item => item.id === slot) ? 'preset-replace' : 'preset-save')}</button>
+              </form>
+            </details>
+          {/if}
+          {#if ptz.read}
+            {@const pos = reportedPosition?.receivedAt && position?.receivedAt && reportedPosition.receivedAt > position.receivedAt ? reportedPosition : position ?? reportedPosition}
+            <p class="muted ptz-position">{t('position')} · {pos?.position.pan ?? t('empty-value')}, {pos?.position.tilt ?? t('empty-value')}, {pos?.position.zoom.position ?? t('empty-value')}
+              {#if pos?.receivedAt} · {formatLocalTime(new Date(pos.receivedAt))}{/if}
+            </p>
+          {/if}
+          <div class="ptz-feedback" role="status" aria-label={t('ptz-command-status')} aria-atomic="true">
+            <strong>{t('ptz-command-status')}</strong>
+            <span class:error={!!error}><RequestFeedback value={error || message || t('ptz-no-command')} failed={!!error} /></span>
+            {#if recovering}<span> {t('ptz-recovering')}</span>{/if}
+          </div>
+        </div>
+      </details>
     {/if}
   </section>
 {/if}

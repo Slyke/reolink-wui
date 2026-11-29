@@ -489,7 +489,7 @@ Content-Type: application/json
 
 #### `POST /api/v1/cameras/{camera}/ptz/preset-snapshot`
 
-Requires `ptz.read`, `ptz.write` and `capture`. Moves to the preset, verifies arrival and returns PNG for on-demand capture or JPEG for a bridge preview. If there is no image the response is an operation outcome.
+Requires `ptz.read`, `ptz.write` and `capture`. Moves to the preset, verifies arrival and returns PNG for on-demand capture or JPEG for a bridge preview. When capture is busy, the WUI requests a fresh bridge preview if available or retries capture up to twice. It sends the preset move once. If arrival cannot be verified, or the camera arrives and capture fails, the response identifies the stage in the operation outcome.
 
 ```http
 POST /api/v1/cameras/11111111-1111-4111-8111-111111111111/ptz/preset-snapshot HTTP/1.1

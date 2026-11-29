@@ -728,7 +728,7 @@ const rejectedBeforeWrite = new Set([
   'CONTROL_CAPABILITIES_UNAVAILABLE', 'CONTROL_UNSUPPORTED', 'CONTROL_SETTING_UNSUPPORTED',
   'PTZ_CAPABILITIES_UNAVAILABLE', 'PTZ_UNSUPPORTED', 'PTZ_TRANSPORT_DISABLED', 'PTZ_SPEED_UNSUPPORTED',
   'PTZ_ZOOM_OUT_OF_RANGE', 'PTZ_PRESET_UNKNOWN', 'PTZ_REQUEST_EXPIRED', 'PTZ_QUEUED_MOVE_CANCELLED', 'PTZ_MOVE_CANCELLED',
-  'SNAPSHOT_CAPTURE_BUSY', 'CALLBACK_CONFIG_INVALID', 'CALLBACK_UPDATE_MISSING', 'CALLBACK_REMOVE_MISSING',
+  'CALLBACK_CONFIG_INVALID', 'CALLBACK_UPDATE_MISSING', 'CALLBACK_REMOVE_MISSING',
   'CALLBACK_CONFIG_CHANGED', 'CALLBACK_DESTINATION_DENIED', 'API_SCOPE_DENIED'
 ]);
 
@@ -736,6 +736,7 @@ export const result = ({ reply, write }: { reply: Envelope; write: boolean }): A
   const bridgeCorrelationId = typeof reply.correlation_id === 'string' && correlationPattern.test(reply.correlation_id)
     ? reply.correlation_id : undefined;
   if (reply.ok !== true) {
+    if (reply.errorKey === 'SNAPSHOT_CAPTURE_BUSY') return {outcome:'rejected',reason:'SNAPSHOT_CAPTURE_BUSY',bridgeCorrelationId};
     if (reply.errorKey === 'CONTROL_TIME_LAPSE_REJECTED') {
       const status = reply.cameraStatus;
       return {outcome:'rejected', reason:'CAMERA_TIME_LAPSE_REJECTED', bridgeCorrelationId,

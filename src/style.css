@@ -308,7 +308,8 @@ details.panel[open] > summary { margin-bottom: var(--space-3); color: var(--colo
 .preset-keys.full { gap: clamp(.18rem, 1%, .375rem); }
 .preset-keys.full button { padding-inline: .15rem; }
 .ptz-recall { flex-wrap: nowrap; }
-.camera-ptz .ptz-save summary { cursor: pointer; }
+.camera-ptz summary { cursor: pointer; }
+.ptz-details[open] > .stack,
 .camera-ptz .ptz-save[open] form { margin-top: var(--space-2); }
 @media (min-width: 60rem) {
   .live-dialog-body.with-ptz { grid-template-columns: minmax(0, 1fr) minmax(17rem, 22rem); }
