@@ -55,6 +55,10 @@
   });
   let highlighted = $state<string>();
   let scanningHotspots = $state(false);
+  let downloadsOpen = $state(false), hotspotsOpen = $state(false);
+  const exportPhotos = $derived(Boolean(camera?.capabilities.timeLapsePhotoExport));
+  const exportVideos = $derived(Boolean(camera?.capabilities.recordingExport && playbackAvailable));
+  const canAnalyze = $derived(Boolean(playbackAvailable || camera?.capabilities.timeLapsePhotos));
   let userSelectedDate = false;
   let searchedDay = '';
   let timelineRange = $state<'fit' | 'day'>('fit');
@@ -394,22 +398,34 @@
     <form class="row recording-search" onsubmit={event => { event.preventDefault(); selectDate(date, true); }}>
       <label>{t('recording-date')}<input type="date" required value={date} oninput={() => { userSelectedDate = true; }}
         onchange={event => selectDate(event.currentTarget.value)} /></label>
-      <button disabled={loading || !date}>{t('recordings-search')}</button>
+      <button type="submit" disabled={loading || !date}>{t('recordings-search')}</button>
+      {#if date && (exportPhotos || exportVideos || canAnalyze)}
+        <div class="row recording-tools">
+          {#if exportPhotos || exportVideos}
+            <button type="button" aria-expanded={downloadsOpen} aria-controls="recording-downloads"
+              onclick={() => downloadsOpen = !downloadsOpen}>{t('export-recordings')}</button>
+          {/if}
+          {#if canAnalyze}
+            <button type="button" aria-expanded={hotspotsOpen} aria-controls="recording-hotspots"
+              onclick={() => hotspotsOpen = !hotspotsOpen}>{t('hotspot-title')}</button>
+          {/if}
+        </div>
+      {/if}
     </form>
-    {#if date && !loading}
+    {#if date && (exportPhotos || exportVideos)}
       {#key camera.id + '/' + date}
-        <RecordingExport camera={camera.id} {date} recordings={listing?.date === date ? listing.recordings : []}
+        <RecordingExport open={downloadsOpen} camera={camera.id} {date} recordings={listing?.date === date ? listing.recordings : []}
           complete={Boolean(listing?.date === date && !listing.partial && !listing.truncated)}
-          photos={camera.capabilities.timeLapsePhotoExport} videos={camera.capabilities.recordingExport && playbackAvailable} />
+          photos={exportPhotos} videos={exportVideos} />
       {/key}
     {/if}
     {#if searchError}<p role="alert" class="error"><RequestFeedback value={searchError} failed /></p>{/if}
     {#if listing?.partial && !loading}<p class="notice">{t('recording-search-partial')}</p>{/if}
     {#if !playbackAvailable && timelineVideos.length}<p class="notice">{t('recording-workspace-unavailable')}</p>{/if}
     {#if photoError}<p role="alert" class="error"><RequestFeedback value={photoError} context={t('timeline-photos-failed')} failed /></p>{/if}
-    {#if date && (playbackAvailable || camera.capabilities.timeLapsePhotos)}
+    {#if date && canAnalyze}
       {#key camera.id}
-        <RecordingHotspots {camera} {date} onScanning={active => scanningHotspots = active} cameraTime={storage?.cameraTime} groups={listing?.date === date ? listing.recordings : []} photos={gallery?.date === date ? gallery.photos : []}
+        <RecordingHotspots open={hotspotsOpen} {camera} {date} onScanning={active => scanningHotspots = active} cameraTime={storage?.cameraTime} groups={listing?.date === date ? listing.recordings : []} photos={gallery?.date === date ? gallery.photos : []}
           streams={camera.capabilities.recordings && playbackAvailable ? storage?.streams ?? defaultStreams : []}/>
       {/key}
     {/if}

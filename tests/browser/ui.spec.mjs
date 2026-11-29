@@ -1958,7 +1958,7 @@ for (const mode of ['browser','proxy']) {
       await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:false});
       await cdp.detach();
       await page.setViewportSize({width:1280,height:720});
-      await page.getByText('Bulk downloads',{exact:true}).click();
+      await page.getByRole('button',{name:'Bulk downloads',exact:true}).click();
       const pngRange=page.getByLabel('PNG time range');
       await expect(pngRange.locator('option').first()).toHaveText('Whole day');
       const archiveDownload=page.waitForEvent('download');

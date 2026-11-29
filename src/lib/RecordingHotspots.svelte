@@ -7,12 +7,12 @@
   import type { Recording, TimelinePhoto } from '../../shared/recordings.js';
   import { zoneView, type DetectionZone } from '../../shared/detection-zones.js';
   import { scanPeriod, scanIssue, type Scan, type ScanIssue } from './hotspot-video.js';
-  import type { Period } from '../../shared/hotspots.js';
+  import type { HotspotMethod, Period } from '../../shared/hotspots.js';
   import HotspotMap from './HotspotMap.svelte';
   import InfoTip from './InfoTip.svelte';
 
-  let { camera, date, groups, photos, streams, cameraTime, onScanning }: {
-    camera: Camera; date: string; cameraTime?: string | null; onScanning: (active: boolean) => void; groups: RecordingGroup[]; photos: TimelinePhoto[]; streams: readonly Recording['stream'][];
+  let { open, camera, date, groups, photos, streams, cameraTime, onScanning }: {
+    open: boolean; camera: Camera; date: string; cameraTime?: string | null; onScanning: (active: boolean) => void; groups: RecordingGroup[]; photos: TimelinePhoto[]; streams: readonly Recording['stream'][];
   } = $props();
   const base = $derived('/api/v1/cameras/' + camera.id);
   const canMask = $derived(camera.capabilities.detectionZones?.available && camera.capabilities.detectionZones.types.some(d => d.group === 'motionZone'));
@@ -59,6 +59,7 @@
   });
   const stale = (r: Range) => Boolean(r.scanned && (r.scanned.from !== period(r).from || r.scanned.until !== period(r).until));
   const controlId = $props.id();
+  let method = $state<HotspotMethod>('brightness');
   let minimum = $state(2), maximum = $state(24);
   const scaleKey = () => 'reolink-wui-hotspot-scale-' + camera.id;
   onMount(() => {
@@ -78,7 +79,13 @@
   let showMask = $state(false), zone = $state<DetectionZone>(), maskError = $state<ScanIssue>();
   let work: AbortController | undefined, maskRead: AbortController | undefined;
 
-  function stop() { work?.abort(); work = undefined; current = undefined; onScanning(false); }
+  function stop() {
+    if (!work) return;
+    work.abort();
+    work = undefined;
+    current = undefined;
+    onScanning(false);
+  }
   function edit(range: Range) { followLatest = false; range.error = undefined; }
   function addPeriod() {
     followLatest = false;
@@ -100,10 +107,15 @@
     } catch (error) { if (!controller.signal.aborted) maskError = scanIssue(error); }
     finally { if (maskRead === controller) maskRead = undefined; }
   }
-  function toggle(open: boolean) {
-    if (open) void readMask();
-    else { stop(); maskRead?.abort(); maskRead = undefined; }
-  }
+  $effect(() => {
+    if (open) {
+      if (canMask) untrack(readMask);
+    } else {
+      untrack(stop);
+      maskRead?.abort();
+      maskRead = undefined;
+    }
+  });
   async function analyze() {
     if (!valid || work) return;
     followLatest = false;
@@ -141,8 +153,9 @@
   onDestroy(() => { stop(); maskRead?.abort(); });
 </script>
 
-<details class="panel hotspots" ontoggle={e => toggle(e.currentTarget.open)}>
-  <summary>{t('hotspot-title')} <InfoTip label={t('hotspot-title')} text={t('hotspot-help')}/></summary>
+<section id="recording-hotspots" class="panel" hidden={!open} aria-labelledby="recording-hotspots-title">
+  <div class="row"><h3 id="recording-hotspots-title">{t('hotspot-title')}</h3>
+    <InfoTip label={t('hotspot-title')} text={t('hotspot-help')}/></div>
   <div class="hotspot-body">
     {#each ranges as range, i (range.id)}
       <div class="range">
@@ -168,6 +181,17 @@
       </div>
     {/each}
     <div class="actions">
+      <div class="method">
+        <div class="row">
+          <label for={controlId + '-method'}>{t('hotspot-method')}</label>
+          <InfoTip label={t('hotspot-method')} text={t('hotspot-method-help')}/>
+        </div>
+        <select id={controlId + '-method'} bind:value={method}>
+          <option value="brightness">{t('hotspot-method-brightness')}</option>
+          <option value="compensated">{t('hotspot-method-compensated')}</option>
+          <option value="contours">{t('hotspot-method-contours')}</option>
+        </select>
+      </div>
       <div class="buttons">
         <button disabled={!valid || current !== undefined} onclick={analyze}>{t('hotspot-analyze')}</button>
         {#if current !== undefined}<button onclick={stop}>{t('hotspot-cancel')}</button>
@@ -204,7 +228,7 @@
                 <p class="notice" role="status">{t('hotspot-outdated', { from: rangeStamp(range.scanned.from), until: rangeStamp(range.scanned.until) })}</p>
               {/if}
               {#if map?.pairs}
-                <HotspotMap {map} {minimum} {maximum} zone={showMask ? zone : undefined} label={t('hotspot-title')}/>
+                <HotspotMap {map} {method} {minimum} {maximum} zone={showMask && canMask ? zone : undefined} label={t('hotspot-method-' + method)}/>
               {:else if map && !issue && !map.unplaced && !map.truncated}
                 <p role="status">{t(map.frames + map.photos === 1 ? 'hotspot-one-image' : 'hotspot-no-images')}</p>
               {/if}
@@ -219,18 +243,16 @@
       </div>
     {/if}
   </div>
-</details>
+</section>
 
 <style>
-  details.hotspots { padding-block: .55rem; }
-  details.hotspots > summary { cursor: pointer; font-weight: bold; min-height: 0; margin: 0; }
-  details.hotspots[open] { padding-block-end: 1rem; }
+  .method { display: grid; gap: .25rem; min-width: 0; max-width: 100%; }
+  .method select { width: 100%; }
   .scale { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; }
   .scale label { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .25rem .65rem; min-width: 0; }
   .scale input { width: 100%; grid-column: 1 / -1; }
   .scale output { font-variant-numeric: tabular-nums; }
-  details.hotspots[open] > summary { margin-block-end: 0; min-height: auto; }
-  .hotspot-body { display: grid; gap: 1rem; margin-block-start: .75rem; }
+  .hotspot-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; margin-block-start: .75rem; }
   .hotspot-body p { margin: 0; }
   .range, .result { display: grid; gap: .5rem; align-content: start; min-width: 0; }
   .range-heading, .actions, .buttons, .mask-checkbox, .fields { display: flex; align-items: center; flex-wrap: wrap; }
@@ -239,7 +261,7 @@
   fieldset { margin: 0; min-inline-size: 0; }
   .fields { gap: .5rem; }
   .fields input { min-inline-size: 0; max-inline-size: 100%; width: auto; flex: 1 1 13.5rem; }
-  .actions { gap: .75rem 1.25rem; }
+  .actions { align-items: end; gap: .75rem 1.25rem; }
   .buttons, .mask-checkbox { gap: .5rem; }
   .mask-checkbox { flex-wrap: nowrap; }
   .result { margin: 0; }

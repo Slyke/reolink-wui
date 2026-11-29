@@ -1,4 +1,4 @@
-import { accumulateChange, locatePhotoTimes, periodDays, recordingSpans, type ClipSpan, type Period } from '../../shared/hotspots.js';
+import { hotspotComparison, type HotspotTotals, locatePhotoTimes, periodDays, recordingSpans, type ClipSpan, type Period } from '../../shared/hotspots.js';
 import { groupRecordings, recordingTime } from '../../shared/recording-groups.js';
 import type { Recording, RecordingList, TimelinePhoto } from '../../shared/recordings.js';
 import { api, t, UiError, url } from './api.js';
@@ -8,7 +8,7 @@ export const width = 320, height = 180;
 type Stream = Recording['stream'];
 export type ScanIssue = { message: string; reference?: string };
 export type Scan = {
-  sum: Float64Array; picture?: ImageData; frames: number; photos: number; pairs: number;
+  totals: HotspotTotals; picture?: ImageData; frames: number; photos: number; pairs: number;
   clips: number; skipped: number; unplaced: number; truncated: boolean; issue?: ScanIssue;
 };
 type Gallery = { photos: TimelinePhoto[]; undatedCount: number; undatedIds?: string[] };
@@ -106,15 +106,16 @@ export async function scanPeriod(options: {
   const context = canvas.getContext('2d', { willReadFrequently: true });
   if (!context) throw new Error(t('hotspot-video-failed'));
   context.imageSmoothingQuality = 'high';
-  const scan: Scan = { sum: new Float64Array(width * height), frames: 0, photos: 0, pairs: 0, clips: 0, skipped: 0, unplaced: 0, truncated: false };
-  let previous: ImageData | undefined, lastUpdate = 0;
+  const comparison = hotspotComparison(width, height);
+  const scan: Scan = { totals: comparison.totals, frames: 0, photos: 0, pairs: 0, clips: 0, skipped: 0, unplaced: 0, truncated: false };
+  let lastUpdate = 0;
   const clips = new Set<string>();
   function add(source: CanvasImageSource) {
     context!.drawImage(source, 0, 0, width, height);
     const next = context!.getImageData(0, 0, width, height);
-    scan.picture ??= next;
-    if (previous) { accumulateChange(previous.data, next.data, scan.sum); scan.pairs++; }
-    previous = next;
+    comparison.addFrame(next.data);
+    if (scan.picture) scan.pairs++;
+    else scan.picture = next;
     if (performance.now() - lastUpdate > 150) {
       progress(scan.pairs + 1);
       lastUpdate = performance.now();

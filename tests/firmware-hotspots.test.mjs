@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { groupRecordings, recordingTime } from '../dist/shared/recording-groups.js';
-import { accumulateChange, locatePhotoTimes, periodDays, recordingSpans } from '../dist/shared/hotspots.js';
+import { hotspotComparison, locatePhotoTimes, periodDays, recordingSpans } from '../dist/shared/hotspots.js';
 import { launch, fixtureBridge, eventually, uuid } from './support.mjs';
 
 test('hotspots include each day and avoid counting overlapping stream coverage twice', () => {
@@ -26,10 +26,50 @@ test('hotspots include each day and avoid counting overlapping stream coverage t
 test('heat accumulates an intermediate brightness change even with identical endpoints', () => {
   const dark = new Uint8ClampedArray([0, 0, 0, 255, 80, 80, 80, 255]);
   const light = new Uint8ClampedArray([100, 100, 100, 255, 80, 80, 80, 255]);
-  const sum = new Float64Array(2);
-  accumulateChange(dark, light, sum);
-  accumulateChange(light, dark, sum);
-  assert.deepEqual([...sum], [200, 0]);
+  const scan = hotspotComparison(2, 1);
+  for (const frame of [dark, light, dark]) scan.addFrame(frame);
+  assert.deepEqual([...scan.totals.brightness], [200, 0]);
+  assert.deepEqual([...scan.totals.compensated], [200, 0]);
+});
+
+function scene(left, light = v => v) {
+  const rgba = new Uint8ClampedArray(32 * 20 * 4);
+  for (let y = 0; y < 20; y++) {
+    for (let x = 0; x < 32; x++) {
+      const level = x >= left && x < left + 8 && y >= 5 && y < 15 ? 150 : 30;
+      const pixel = (y * 32 + x) * 4;
+      rgba.fill(light(level, x), pixel, pixel + 3);
+      rgba[pixel + 3] = 255;
+    }
+  }
+  return rgba;
+}
+
+test('a stationary outline stays quiet when the room brightens, dims or changes contrast', () => {
+  const scan = hotspotComparison(32, 20);
+  for (const offset of [0, 50, -15]) scan.addFrame(scene(5, v => v + offset));
+  assert.ok(scan.totals.brightness.every(heat => heat === 115));
+  assert.ok(scan.totals.compensated.every(heat => heat === 0));
+  assert.ok(scan.totals.contours.every(heat => heat === 0));
+  scan.addFrame(scene(5, (v, x) => .6 * v + 20 + x));
+  assert.ok(scan.totals.contours.every(heat => heat === 0));
+  scan.addFrame(scene(5, v => 220 - v));
+  assert.ok(scan.totals.contours.every(heat => heat === 0));
+});
+
+test('contours follow the old and new object boundaries while compensated brightness retains the moving interior', () => {
+  const scan = hotspotComparison(32, 20);
+  scan.addFrame(scene(3));
+  scan.addFrame(scene(19, v => v + 35));
+  const { brightness, compensated, contours } = scan.totals;
+  const row = 10 * 32;
+  assert.equal(brightness[row], 35);
+  assert.equal(compensated[row], 0);
+  for (const middle of [6, 22]) {
+    assert.equal(compensated[row + middle], 120);
+    assert.equal(contours[row + middle], 0);
+  }
+  for (const edge of [3, 10, 19, 26]) assert.ok(contours[row + edge] > 245);
 });
 
 test('time-filtering cameras can locate JPEGs and ignored time filters never assign arbitrary timestamps', async () => {

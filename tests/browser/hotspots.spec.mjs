@@ -68,11 +68,31 @@ test('hotspots scan the whole period, compare stills and toggle the overlay inde
       await route.continue();
     });
     await page.goto(origin + '/recordings?camera=' + camera.id + '&date=2026-11-17');
-    const panel = page.locator('details.hotspots');
-    await expect(panel.locator('summary')).toBeVisible();
-    const collapsed = await panel.boundingBox(), summary = await panel.locator('summary').boundingBox();
-    expect(collapsed.height - summary.height).toBeLessThan(25);
-    await panel.locator('summary').click();
+    const search = page.getByRole('button', { name: 'Search recordings' });
+    const downloads = page.getByRole('button', { name: 'Bulk downloads', exact: true });
+    const hotspots = page.getByRole('button', { name: 'Motion hotspots', exact: true });
+    const panel = page.locator('#recording-hotspots'), exports = page.locator('#recording-downloads');
+    await expect(hotspots).toBeVisible();
+    await expect(downloads).toBeVisible();
+    await expect(panel).toBeHidden();
+    await expect(exports).toBeHidden();
+    expect(maskReads).toBe(0);
+    const [searchBox, downloadBox, hotspotBox] = await Promise.all([search, downloads, hotspots].map(el => el.boundingBox()));
+    expect(downloadBox.x).toBeGreaterThan(searchBox.x + searchBox.width);
+    expect(hotspotBox.x).toBeGreaterThan(downloadBox.x + downloadBox.width);
+    expect(Math.abs(searchBox.y - hotspotBox.y)).toBeLessThan(2);
+    const toolbar = await page.locator('.recording-search').boundingBox();
+    expect(Math.abs(hotspotBox.x + hotspotBox.width - toolbar.x - toolbar.width)).toBeLessThan(2);
+    await downloads.click();
+    await expect(exports).toBeVisible();
+    await expect(panel).toBeHidden();
+    await hotspots.click();
+    await expect(panel).toBeVisible();
+    await expect(exports).toBeVisible();
+    await downloads.click();
+    await expect(exports).toBeHidden();
+    await expect(hotspots).toHaveAttribute('aria-expanded', 'true');
+    await expect(downloads).toHaveAttribute('aria-expanded', 'false');
     releaseListing();
     await expect(page.locator('.timeline-rail')).toBeVisible();
     expect(await panel.evaluate(el => Boolean(el.compareDocumentPosition(document.querySelector('.timeline-rail')) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
@@ -85,10 +105,12 @@ test('hotspots scan the whole period, compare stills and toggle the overlay inde
     await page.keyboard.press('Escape');
     for (const width of [1440, 375, 320]) {
       await page.setViewportSize({ width, height: 820 });
-      const gap = await panel.evaluate(el => el.querySelector('.bounds').getBoundingClientRect().top - el.querySelector('summary').getBoundingClientRect().bottom);
+      const gap = await panel.evaluate(el => el.querySelector('.bounds').getBoundingClientRect().top - el.querySelector('.row').getBoundingClientRect().bottom);
       expect(gap).toBeGreaterThan(3);
       expect(gap).toBeLessThan(25);
       expect(await panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      const toolbar = page.locator('form.recording-search');
+      expect(await toolbar.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
       for (const input of await bounds.locator('input[type=time]').all()) {
         expect((await input.boundingBox()).width).toBeGreaterThanOrEqual(155);
       }
@@ -103,6 +125,21 @@ test('hotspots scan the whole period, compare stills and toggle the overlay inde
     expect(colors[0]).toBeGreaterThan(180);
     expect(colors[1]).toBeLessThan(15);
     const reads = videoReads;
+    const method = panel.getByRole('combobox', { name: 'Comparison method' });
+    await method.selectOption('contours');
+    // This clip changes the whole left half. Only its right-hand boundary is an outline.
+    await expect.poll(async () => (await sample())[0]).toBeLessThan(15);
+    const edge = await panel.locator('canvas').evaluate(c => c.getContext('2d').getImageData(159, 90, 1, 1).data[0]);
+    expect(edge).toBeGreaterThan(160);
+    await hotspots.click();
+    await expect(panel).toBeHidden();
+    await hotspots.click();
+    await expect(method).toHaveValue('contours');
+    await expect(panel.locator('canvas')).toBeVisible();
+    await method.selectOption('compensated');
+    await method.selectOption('brightness');
+    await expect.poll(sample).toEqual(colors);
+    expect(videoReads).toBe(reads);
     const fullHeat = panel.getByRole('slider', {name:/Full heat at/});
     await fullHeat.focus();
     await fullHeat.press('End');

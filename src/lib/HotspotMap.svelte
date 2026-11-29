@@ -1,9 +1,10 @@
 <script lang="ts">
   import type { DetectionZone } from '../../shared/detection-zones.js';
   import { height, width, type Scan } from './hotspot-video.js';
+  import type { HotspotMethod } from '../../shared/hotspots.js';
   import { t } from './api.js';
 
-  let { map, zone, label, minimum, maximum }: { map: Scan; zone?: DetectionZone; label: string; minimum: number; maximum: number } = $props();
+  let { map, method, zone, label, minimum, maximum }: { map: Scan; method: HotspotMethod; zone?: DetectionZone; label: string; minimum: number; maximum: number } = $props();
   let canvas: HTMLCanvasElement;
   const excluded = $derived.by(() => {
     if (!zone) return '';
@@ -18,8 +19,9 @@
     const ctx = canvas?.getContext('2d');
     if (!ctx || !map.picture || !map.pairs) return;
     const image = new ImageData(width, height);
-    for (let i = 0; i < map.sum.length; i++) {
-      const change = map.sum[i] / map.pairs;
+    const totals = map.totals[method];
+    for (let i = 0; i < totals.length; i++) {
+      const change = totals[i] / map.pairs;
       const heat = Math.max(0, Math.min(1, (change - minimum) / (maximum - minimum)));
       const opacity = .96 * heat;
       const p = i * 4;
