@@ -9,6 +9,7 @@ import { eventHistorySchema } from '../shared/history.js';
 import { resolveReferences } from './references.js';
 
 const object = z.strictObject;
+const sessionLifetimeMinutes = z.number().int().min(5).max(365 * 24 * 60);
 const id = z.string().regex(segment).refine(value => !Object.hasOwn(Object.prototype, value));
 const prefix = z.string().max(128).regex(relativePrefix);
 const bearer = z.string().min(24).max(256).regex(/^[!-~]+$/);
@@ -181,8 +182,8 @@ export const configSchema = object({
   auth,
   database,
   eventHistory: eventHistorySchema.default({ backend: 'memory', retention: defaultEventRetention }),
-  sessionMinutes: z.number().int().min(5).max(1440).default(480),
-  localSessionMinutes: z.number().int().min(5).max(365 * 24 * 60).optional(),
+  sessionMinutes: sessionLifetimeMinutes.default(24 * 60),
+  localSessionMinutes: sessionLifetimeMinutes.optional(),
   bridges: z.array(bridgeSchema).max(32).refine(value => unique(value.map(item => item.id))).default([])
 }).superRefine((value, ctx) => {
   if (value.httpApi.mode === 'proxy' && (!value.httpApi.proxy.upstreamBaseUrl || !value.forward)) {

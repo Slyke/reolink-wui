@@ -8,7 +8,8 @@
   },
   forward: { secret: "${WUI_FORWARD_SECRET}", peers: ["127.0.0.1"] },
   auth: { mode: "local" },
-  // localSessionMinutes: 10080, // Optional seven-day lifetime for password sign-ins
+  sessionMinutes: 1440, // One day from sign-in
+  // localSessionMinutes: 10080, // Optional seven-day override for password sign-ins
   database: { driver: "sqlite", path: "./local-only/wui.sqlite" },
   // Settings > Event history selects configuration defaults, memory, or manual Valkey values.
   eventHistory: { backend: "memory", retention: 100 },

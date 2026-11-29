@@ -111,6 +111,40 @@ const browserCookie = response => {
   return {cookie:item.name+'='+item.value};
 };
 
+test('the configured logout timer sets a fixed cookie and server deadline for new sign-ins', async t => {
+  const idp = await provider();
+  t.after(()=>idp.close());
+  for (const [label, configured, expectedMinutes] of [['one-day default',undefined,1440], ['two-day override',2880,2880]]) {
+    await t.test(label, async t => {
+      const auth = {mode:'oidc+proxy-headers+local',ingress,oidc:{issuer:idp.issuer,clientId:'wui',clientSecret:secretOidc}};
+      const {app,incoming,runtime,seed} = await launch({auth,sessionMinutes:configured});
+      t.after(()=>app.close());
+      await seed({username:'timer-local'});
+      const start = Date.now();
+      const local = await incoming({method:'POST',path:'/session/local',payload:{username:'timer-local',password:localPassword}});
+      const proxy = await incoming({method:'POST',path:'/session/proxy',headers:{'remote-user':'timer-header','x-wui-ingress-proof':secret}});
+      const {response:oauth} = await externalFlow(incoming,idp);
+      assert.deepEqual([local.statusCode,proxy.statusCode,oauth.statusCode],[200,200,303]);
+      for (const response of [local,proxy,oauth]) {
+        const cookie = response.cookies.find(c=>c.name==='__Host-reolink_session');
+        assert.equal(cookie.maxAge,expectedMinutes*60);
+      }
+      const deadlines = () => runtime.sql.query('SELECT method,expires FROM sessions ORDER BY method');
+      const before = await deadlines();
+      assert.deepEqual(before.map(row=>row.method),['local','oidc','proxy']);
+      for (const row of before) {
+        const issued = Number(row.expires) - expectedMinutes*60_000;
+        assert.ok(issued >= start && issued <= Date.now(),row.method);
+      }
+      const headers = browserCookie(oauth);
+      assert.equal((await incoming({path:'/cameras',headers})).statusCode,200);
+      assert.deepEqual(await deadlines(),before);
+      await runtime.sql.query("UPDATE sessions SET expires=$1 WHERE method='oidc'",Date.now()-1);
+      assert.equal((await incoming({path:'/cameras',headers})).statusCode,401);
+    });
+  }
+});
+
 for (const database of [undefined, ...(process.env.WUI_TEST_POSTGRES ? [{driver:'postgres',url:process.env.WUI_TEST_POSTGRES,tls:false}] : [])]) {
   test('external account lifecycle, explicit multi-method links and deletion on '+(database?.driver ?? 'sqlite'), async t => {
     const idp = await provider();
