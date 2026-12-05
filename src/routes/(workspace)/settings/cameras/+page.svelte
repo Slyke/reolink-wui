@@ -105,13 +105,6 @@
   {/if}
 </section>
 
-{#if admin && camera?.addressRecoveryConfigurable}
-  {#key camera.id}
-    <AddressRecovery cameraId={camera.id} seconds={camera.addressRecoverySeconds}
-      defaultSeconds={camera.addressRecoveryDefaultSeconds} onsave={refresh}/>
-  {/key}
-{/if}
-
 {#if camera}
   {@const online = camera.availability.online === true && !camera.availability.stale}
   {@const base = '/api/v1/cameras/' + camera.id}
@@ -121,7 +114,9 @@
   {@const showOrientation = visible(['image']) || !!caps.imageOrientation}
   {@const live = admin || visible(lightGroups) || showOrientation || caps.encoding.read || caps.encoding.write || caps.display.read || caps.options.picture || caps.options.sound || caps.options.privacy}
   {@const detection = caps.detectionZones.types.length || visible(detectionGroups) || caps.alerts.read || caps.alerts.write || caps.options.tracking || caps.options.siren || caps.options.delivery}
-  {@const connectivity = caps.network.read || caps.network.write || caps.clock.read || caps.clock.write}
+  {@const canSetRecovery = admin && camera.addressRecoveryConfigurable}
+  {@const showNetwork = caps.network.read || caps.network.write || canSetRecovery}
+  {@const connectivity = showNetwork || caps.clock.read || caps.clock.write}
   {@const accounts = caps.cameraUsers || caps.rotate}
   {@const recordings = admin || caps.recordings || caps.storageFormat || visible(['recording_schedule','time_lapse']) || caps.options.recordingAudio}
   {#key camera.id}
@@ -133,7 +128,7 @@
             {#if showOrientation}<SettingsPanel bind:this={orientation} {camera} {base} {csrf} {online} groups={['image']}/>{/if}
           </CameraOptions>
         {/if}
-        {#if admin}<PlaybackSettings bind:this={playback} {base} bridgePreview={caps.bridgePreview} {csrf}/>{/if}
+        {#if admin && caps.mediaAllowed}<PlaybackSettings bind:this={playback} {base} bridgePreview={caps.bridgePreview} {csrf}/>{/if}
         {#if caps.encoding.read || caps.encoding.write}<CameraEncoding bind:this={encoding} {base} {csrf} access={caps.encoding}/>{/if}
         {#if caps.display.read}<CameraDisplay bind:this={display} {base} {csrf} available={caps.display.available}
           writable={caps.display.write && online} onrename={() => void refresh()}/>{/if}
@@ -161,7 +156,14 @@
     {/if}
     {#if connectivity}
       <SettingsDisclosure title={t('settings-network-time')}>
-        {#if caps.network.read || caps.network.write}<CameraNetwork bind:this={network} {base} {csrf} access={caps.network}/>{/if}
+        {#if showNetwork}
+          <CameraNetwork bind:this={network} {base} {csrf} access={caps.network}>
+            {#if canSetRecovery}
+              <AddressRecovery cameraId={camera.id} seconds={camera.addressRecoverySeconds}
+                defaultSeconds={camera.addressRecoveryDefaultSeconds} onsave={refresh}/>
+            {/if}
+          </CameraNetwork>
+        {/if}
         {#if caps.clock.read || caps.clock.write}<CameraClock bind:this={clock} {base} {csrf} access={caps.clock}/>{/if}
       </SettingsDisclosure>
     {/if}

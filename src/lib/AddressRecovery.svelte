@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { getContext, untrack } from 'svelte';
   import { api, errorFeedback, operationId, outcomeFeedback, t, type Feedback, type Outcome } from './api.js';
   import { useWorkspace } from './workspace.js';
   import RequestFeedback from './RequestFeedback.svelte';
@@ -8,6 +8,7 @@
     cameraId?:string; seconds:number | null; defaultSeconds:number; onsave:()=>Promise<unknown>;
   } = $props();
   const workspace = useWorkspace();
+  const headingLevel = getContext<number>('camera-disclosure-level') ?? 2;
   let inherit = $state(untrack(() => seconds === null));
   let interval = $state<number | undefined>(untrack(() => seconds ?? defaultSeconds));
   let busy = $state(false);
@@ -28,7 +29,7 @@
 </script>
 
 <section class="panel stack">
-  <h2>{t('address-recovery')}</h2>
+  <svelte:element this={'h' + headingLevel}>{t('address-recovery')}</svelte:element>
   <p class="muted">{t('address-recovery-help')}</p>
   <form class="stack" onsubmit={event => { event.preventDefault(); void save(); }}>
     {#if cameraId}

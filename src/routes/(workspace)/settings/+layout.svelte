@@ -14,6 +14,7 @@
     { path: 'accounts', label: 'accounts' },
     { path: 'access', label: 'grants' },
     { path: 'events', label: 'event-history' },
+    { path: 'network', label: 'settings-network' },
     { path: 'bridges', label: 'bridges' },
     { path: 'callbacks', label: 'callbacks' },
     { path: 'enrollment', label: 'enrollment-nav' }

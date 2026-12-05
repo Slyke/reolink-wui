@@ -1,6 +1,5 @@
 <script lang="ts">
   import { t } from '$lib/api.js';
-  import AddressRecovery from '$lib/AddressRecovery.svelte';
   import BridgeRestart from '$lib/BridgeRestart.svelte';
   import BridgeConnections from '$lib/BridgeConnections.svelte';
   import { minInventoryIntervalSeconds, maxInventoryIntervalSeconds } from '../../../../../../shared/upstreams.js';
@@ -21,8 +20,6 @@
 <svelte:head><title>{t('bridges')} · {t('title')}</title></svelte:head>
 
 <BridgeConnections />
-
-<AddressRecovery seconds={admin.current().addressRecoverySeconds} defaultSeconds={admin.current().addressRecoverySeconds} onsave={admin.refresh}/>
 
 <section class="panel stack" aria-labelledby="bridges-title">
   <div class="panel-title row between">

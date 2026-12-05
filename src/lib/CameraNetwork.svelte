@@ -1,12 +1,14 @@
 <script lang="ts">
   import RequestFeedback from './RequestFeedback.svelte';
-  import { untrack } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import type { CameraNetwork, NetworkInterface, RtspSettings } from '../../shared/network.js';
   import { validWifiName, validWifiPassword } from '../../shared/network.js';
   import { api, errorFeedback, operationId, outcomeFeedback, t, type Outcome, type Feedback } from './api.js';
   import SettingsDisclosure from './SettingsDisclosure.svelte';
 
-  let {base, csrf, access}: {base: string; csrf: string; access: {read: boolean; write: boolean; available: boolean; rtsp?: boolean}} = $props();
+  let {base, csrf, access, children}: {
+    base: string; csrf: string; access: {read: boolean; write: boolean; available: boolean; rtsp?: boolean}; children?: Snippet;
+  } = $props();
   const listId = $props.id();
   let network = $state<CameraNetwork>(), busy = $state(false), error = $state<Feedback>(''), message = $state<Feedback>('');
   let ssid = $state(''), password = $state(''), openNetwork = $state(false);
@@ -105,9 +107,9 @@
 {/snippet}
 
 <SettingsDisclosure title={t('camera-network')} ontoggle={show => { if (!show) password = ''; }}>
-  {#if !access.available}
+  {#if !access.available && (access.read || access.write)}
     <p class="muted">{t('network-bridge-update')}</p>
-  {:else}
+  {:else if access.available && (access.read || access.write)}
     {#if access.rtsp}
       <fieldset class="stack"><legend>{t('network-rtsp')}</legend>
         {#if rtsp?.supported && rtsp.port}<p>{t('network-rtsp-port',{port:String(rtsp.port)})}</p>{/if}
@@ -179,4 +181,5 @@
     {#if access.read}<div class="row"><button disabled={busy || rtspBusy} onclick={refresh}>{t('network-reload')}</button></div>{/if}
     {#if busy}<p role="status">{t('loading')}</p>{/if}
   {/if}
+  {@render children?.()}
 </SettingsDisclosure>

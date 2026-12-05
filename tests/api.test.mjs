@@ -904,7 +904,9 @@ for (const eventHistory of historyBackends) test('camera rename preserves histor
   assert.equal(pending.identityPending,true);
   assert.equal(pending.availability.stale,true);
   assert.equal(pending.capabilities.recordings,false);
-  assert.equal((await incoming({path:'/cameras/'+camera.id+'/events',headers})).statusCode,404);
+  const pendingEvents = await incoming({path:'/cameras/'+camera.id+'/events',headers});
+  assert.equal(pendingEvents.statusCode,409);
+  assert.equal(pendingEvents.json().error,'CAMERA_OFFLINE');
   await fixture.reportInventory(['garage'],{garage:deviceUid},{garage:identified});
   await sync();
   const [restored] = (await incoming({path:'/cameras',headers})).json().cameras;
@@ -1791,7 +1793,9 @@ test('same-name cameras keep separate UIDs, offline tiles and recovery settings 
   assert.equal(offline.name,'E1 Pro'); assert.equal(offline.deviceUid,ids.alpha);
   assert.equal(offline.availability.online,false); assert.equal(offline.capabilities.recordings,false);
   assert.equal(offline.addressRecoveryDefaultSeconds,75); assert.equal(offline.addressRecoverySeconds,9);
-  assert.equal((await instance.incoming({path:'/cameras/'+alpha.id+'/events',headers})).statusCode,404);
+  const offlineEvents = await instance.incoming({path:'/cameras/'+alpha.id+'/events',headers});
+  assert.equal(offlineEvents.statusCode,409);
+  assert.equal(offlineEvents.json().error,'CAMERA_OFFLINE');
   assert.equal((await rows()).length,2);
   assert.equal((await setting({cameraId:alpha.id,seconds:null})).statusCode,200);
   assert.deepEqual(fixture.recoverySettings(),{defaultSeconds:75,cameras:{}});

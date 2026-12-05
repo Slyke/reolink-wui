@@ -94,6 +94,16 @@ export class Bridge {
     return undefined;
   }
 
+  waitingForCamera(route:string | null, stable:string) {
+    return this.inventoryUnavailable || Boolean(this.pendingCamera(stable)) || this.offlineRoute(route,stable);
+  }
+
+  private requireIdentity(camera:string, stable:string | undefined) {
+    if (stable && this.stableId(camera) === stable) return;
+    if (stable && this.waitingForCamera(camera,stable)) throw new Failure('CAMERA_OFFLINE',409);
+    throw new Failure('CAMERA_UNKNOWN',404);
+  }
+
   get waitingForContract() {
     return Boolean(this.http && this.httpState !== true && !this.bridgeVersion.v1);
   }
@@ -400,7 +410,7 @@ export class Bridge {
   async command({ camera, stableId, id, command, correlation, capture = false }: {
     camera: string; stableId: string; id: string; command: Envelope; correlation: string; capture?: boolean
   }) {
-    if (this.stableId(camera) !== stableId) throw new Failure('CAMERA_UNKNOWN', 404);
+    this.requireIdentity(camera,stableId);
     const wire = this.wireId(camera);
     const route = capture ? this.config.capture : this.config.commands;
     if (route === 'mqtt' && this.broker) {
@@ -522,7 +532,7 @@ export class Bridge {
     const link = this.http;
     if (!link) throw new Failure('UNSUPPORTED', 422);
     const camera = path.startsWith('/cameras/') ? path.split('/')[2] : undefined;
-    if (camera && (!stableId || this.stableId(camera) !== stableId)) throw new Failure('CAMERA_UNKNOWN',404);
+    if (camera) this.requireIdentity(camera,stableId);
     try {
       return await request({
         link, path: '/api' + path, search, stableId: camera ? this.wireId(camera) : stableId, method,

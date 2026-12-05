@@ -355,7 +355,10 @@ export class Runtime {
     if (!row || !grant.has(permission)) throw new Failure('ACCESS_DENIED', 403);
     const bridge = this.bridges.get(row.bridge_id);
     const remote = bridge?.remoteId(row.remote_id);
-    if (!bridge || !remote) throw new Failure('CAMERA_UNKNOWN', 404);
+    if (!bridge || !remote) {
+      if (bridge?.waitingForCamera(row.last_route,row.remote_id)) throw new Failure('CAMERA_OFFLINE',409);
+      throw new Failure('CAMERA_UNKNOWN',404);
+    }
     return { row: { ...row, routeId: remote }, grant, bridge, session };
   }
 
