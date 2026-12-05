@@ -88,7 +88,8 @@ export const enrollmentRoutes = ({ api, path, runtime }: { api: FastifyInstance;
     const response = await bridge.api({ path: '/enrollment-targets', correlation: request.id });
     const result = record(await jsonResponse({ response }));
     if (!response.ok || !Array.isArray(result.targets)) throw new Failure('BRIDGE_UNAVAILABLE', 502);
-    return { addressLookup: result.addressLookup === true, enableRtsp: result.enableRtsp === true && bridge.has('rtspSettings'), targets: result.targets.filter(value => typeof value === 'string' && segment.test(value)).slice(0, 64) };
+    return { addressLookup: result.addressLookup === true, firstPasswordByAddress: result.firstPasswordByAddress === true,
+      enableRtsp: result.enableRtsp === true && bridge.has('rtspSettings'), targets: result.targets.filter(value => typeof value === 'string' && segment.test(value)).slice(0, 64) };
   });
   api.get<{ Params: { bridge: string } }>(path + '/admin/bridges/:bridge/enrollment-targets/identify', async request => {
     await runtime.admin({ request });
@@ -125,25 +126,32 @@ export const enrollmentRoutes = ({ api, path, runtime }: { api: FastifyInstance;
     const { account } = await runtime.admin({ request, mutate: true });
     const data = input({
       schema: object({
-        operationId: uuid, bridge: safeKey, target: safeKey,
+        operationId: uuid, bridge: safeKey, target: safeKey.optional(), initialPassword: cameraPassword.optional(),
         uid: enrollmentUid.optional(), serial: enrollmentSerial.optional(),
         address: z.ipv4().optional(), port: enrollmentPort.optional(),
         method: enrollmentMethod, enableRtsp:z.boolean().optional(), confirmation: z.literal(true)
-      }).refine(value => (value.uid || value.serial) && (value.method !== 'initialize' || value.uid)
-        && (value.address === undefined) === (value.port === undefined)),
+      }).refine(value => {
+        if (!value.target) return value.method === 'initialize' && !!value.uid && !!value.initialPassword
+          && !!value.address && /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)/.test(value.address);
+        return !value.initialPassword && (value.uid || value.serial) && (value.method !== 'initialize' || value.uid)
+          && (value.address === undefined) === (value.port === undefined);
+      }),
       value: request.body
     });
     const bridge = bridgeFor(data.bridge);
+    if (!bridge.config.http) throw new Failure('UNSUPPORTED',422);
     if (data.enableRtsp && !bridge.has('rtspSettings')) throw new Failure('UNSUPPORTED',422);
+    const fingerprint = data.initialPassword
+      ? createHmac('sha256', bridge.config.http.token).update(JSON.stringify(data)).digest('hex') : data;
     const value = await runtime.ops.run({
       id: data.operationId, actor: account.id, resource: data.operationId, action: 'enrollment.start', correlation: request.id,
-      input: data, execute: async () => {
+      input: fingerprint, execute: async () => {
         const intent = { id: data.operationId, uid: data.uid, serial: data.serial, target: data.target, address: data.address, port: data.port, method: data.method, ...(data.enableRtsp ? {enableRtsp:true} : {}), confirmation: true };
         await runtime.sql.query('INSERT INTO enrollments(id,bridge_id,owner_id,created,request) VALUES ($1,$2,$3,$4,$5)',
-          data.operationId, bridge.config.id, account.id, Date.now(), JSON.stringify(intent));
+          data.operationId, bridge.config.id, account.id, Date.now(), data.initialPassword ? null : JSON.stringify(intent));
         const value = await progress({
           bridge, endpoint: '/enrollments', correlation: request.id,
-          data: intent
+          data: {...intent, initialPassword:data.initialPassword}
         });
         return { outcome: outcome(value.status), data: value, bridgeCorrelationId: value.bridgeCorrelationId };
       }

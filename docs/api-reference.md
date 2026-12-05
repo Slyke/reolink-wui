@@ -1394,7 +1394,7 @@ GET /api/v1/admin/bridges/home/enrollment-targets HTTP/1.1
 HTTP/1.1 200 OK
 Content-Type: application/json
 
-{"addressLookup": true, "enableRtsp": true, "targets": ["staging"]}
+{"addressLookup": true, "firstPasswordByAddress": true, "enableRtsp": true, "targets": ["staging"]}
 ```
 
 #### `GET /api/v1/admin/bridges/{bridge}/enrollment-targets/identify`
@@ -1434,7 +1434,7 @@ Content-Type: application/json
 
 #### `POST /api/v1/enrollments`
 
-`operationId` is also the enrollment ID. The WUI returns its camera UUID in `data.cameraId` once it can map the active device. `address` and `port` travel together for a configured target. An initialization requires `uid`.
+`operationId` is also the enrollment ID. The WUI returns its camera UUID in `data.cameraId` once it can map the active device. `address` and `port` travel together for a configured target. An initialization requires `uid`. For first-password setup before listing a camera, omit `target`, supply its printed `uid`, private `address` and chosen `initialPassword`, and optionally set `port` (default 9000). The WUI forwards the password to the bridge over the configured connection. Its database stores the operation fingerprint.
 
 ```http
 POST /api/v1/enrollments HTTP/1.1

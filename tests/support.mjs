@@ -162,7 +162,7 @@ export const fixtureBridge = async ({ previewCameras = [], capture = false, webs
   let delayNextPreset = false;
   const rtspSwitches = new Map();
   const accountLists = new Map(), rotationStates = new Map();
-  const enrolled = new Set();
+  const enrolled = new Map();
   const accountsFor = (id) => {
     if (!accountLists.has(id)) accountLists.set(id, [
       {username:'admin',administrator:true,bridge_login:true,hidden:'redacted-fixture'},
@@ -358,7 +358,7 @@ export const fixtureBridge = async ({ previewCameras = [], capture = false, webs
       }
       return res.end(JSON.stringify(result));
     }
-    if (req.url === '/api/enrollment-targets' && enrollmentTargets) return res.end(JSON.stringify({targets:enrollmentTargets,addressLookup:!!enrollmentAddress,enableRtsp:true}));
+    if (req.url === '/api/enrollment-targets' && enrollmentTargets) return res.end(JSON.stringify({targets:enrollmentTargets,addressLookup:!!enrollmentAddress,firstPasswordByAddress:!!enrollmentAddress,enableRtsp:true}));
     if (enrollmentAddress && req.url.startsWith('/api/enrollment-targets/identify?')) {
       const query = new URL(req.url,'http://127.0.0.1').searchParams;
       if (query.get('address') !== enrollmentAddress || (query.has('port') && query.get('port') !== '9000')) {
@@ -369,17 +369,23 @@ export const fixtureBridge = async ({ previewCameras = [], capture = false, webs
     }
     if (enrollmentAddress && req.url === '/api/enrollments' && req.method === 'POST') {
       const intent = await read(req);
+      if (!intent.target && intent.method === 'initialize' && intent.address === '192.168.10.15'
+          && intent.uid === 'TESTWUI001' && intent.initialPassword === 'BrowserChosen!123' && intent.confirmation === true) {
+        const result = {status:'verified',camera_id:null};
+        enrolled.set(intent.id,result);
+        return res.end(JSON.stringify(result));
+      }
       if (intent.target !== 'alpha' || intent.address !== enrollmentAddress || intent.port !== 9000 || intent.method !== 'initialize'
           || intent.uid !== 'TESTWUI001' || intent.serial !== 'FIXTURE-E1' || intent.confirmation !== true) {
         res.statusCode = 422;
         return res.end(JSON.stringify({errorKey:'API_ENROLLMENT_INVALID'}));
       }
-      enrolled.add(intent.id);
+      enrolled.set(intent.id,{status:'active',camera_id:'alpha'});
       if (intent.enableRtsp) rtspSwitches.set('alpha',true);
       return res.end(JSON.stringify({status:'active',camera_id:'alpha',rtsp:intent.enableRtsp?'enabled':null}));
     }
     if (req.method === 'GET' && req.url.startsWith('/api/enrollments/') && enrolled.has(req.url.split('/').at(-1))) {
-      return res.end(JSON.stringify({status:'active',camera_id:'alpha'}));
+      return res.end(JSON.stringify(enrolled.get(req.url.split('/').at(-1))));
     }
     if (terminate && req.url === '/api/terminate' && req.method === 'POST') {
       const body = await read(req);

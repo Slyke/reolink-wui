@@ -73,7 +73,7 @@ For MQTT TLS over an authenticated tunnel that provides only the broker leaf cer
 
 ## Enrollment and callbacks
 
-In the bridge configuration, set `api.storageDirectory` to retain enrollment records and put the camera in `cameras[]` with its LAN address, Baichuan port, username and password reference. Use the existing bridge PSK in the WUI bridge record. [Bridge configuration](https://github.com/Slyke/reolink-bridge/blob/master/docs/api.md#authorization-and-enrollment)
+Set the bridge’s `api.storageDirectory` to retain verified credentials and enrollment records. Use the existing bridge PSK in the WUI bridge record. [Bridge configuration](https://github.com/Slyke/reolink-bridge/blob/master/docs/api.md#authorization-and-enrollment)
 
 ```json5
 http: {
@@ -83,7 +83,7 @@ http: {
 },
 ```
 
-Connect the camera to the LAN by Ethernet or its supported Wi-Fi setup method. Open **Settings → Enrollment**, enter its address and choose **Identify camera**. Match the reported UID against its label. Choose **Set first admin password** for a factory camera or **Use an existing password** to verify an initialized camera. The bridge uses the password from its camera configuration.
+Connect the factory camera by Ethernet or its supported Wi-Fi setup method. In **Settings → Enrollment**, select **Set first admin password by IP**. Enter its printed Device UID, private IPv4 address and a new password for `admin`. The bridge verifies the new login. Add the camera to `cameras[]` and restart the bridge when you want it to appear in Monitor. Use the same address, port, channel and username to reuse the vaulted password. The configured-password and import methods remain available for existing installations.
 
 **Enable RTSP streaming after verifying the camera** starts checked for first-password setup and unchecked for existing-password enrollment. The bridge reads the camera's port settings, enables RTSP when needed, and reports the verified result alongside the registration. A failed or unsupported RTSP change still allows registration to complete. For an enrolled camera, open **Settings → Camera settings → Network and Wi-Fi → RTSP streaming** to read the switch and port or change the switch. This uses the bridge's Baichuan connection.
 

@@ -14,6 +14,8 @@
   let targets = $state<string[]>([]), targetsLoaded = $state(false);
   type CameraIdentity = { target: string; address: string; port: number; uid: string; serial?: string | null; model?: string | null };
   let addressLookup = $state(false), namedTarget = $state(false);
+  let firstPasswordByAddress = $state(false), initialPassword = $state('');
+  const setupByAddress = $derived(method === 'setup');
   let address = $state(''), port = $state<number | undefined>(undefined);
   let identified = $state<CameraIdentity | null>(null);
   let lookupState = $state<'idle' | 'loading' | 'finished'>('idle');
@@ -35,6 +37,10 @@
   type EnrollmentProgress = { status: string; cameraId?: string; rtsp?:string };
   let progress = $state<EnrollmentProgress>();
   const verified = $derived(validIdentifiers({ uid, serial }));
+  const canStart = $derived(setupByAddress
+    ? firstPasswordByAddress && verified && !!uid && !!address.trim() && /^[ -~]{8,31}$/.test(initialPassword)
+      && (port === undefined || Number.isInteger(port) && port >= 1 && port <= 65535)
+    : useAddress ? labelMatches : verified && !!target && (method !== 'initialize' || !!uid));
   const uidSuffix = (value: string) => value && validIdentifiers({uid:value,serial:''}) ? value.slice(-4) : '';
   const setUid = (value: string) => { uid = value; code = uidSuffix(value); confirmed = false; };
 
@@ -111,15 +117,19 @@
   };
   const loadTargets = async () => {
     resetLookup();
+    initialPassword = ''; firstPasswordByAddress = false;
+    if (method === 'setup') method = 'initialize';
     canEnableRtsp = false; enableRtsp = method === 'initialize';
     addressLookup = false; namedTarget = false; address = ''; port = undefined;
     targets = []; target = ''; targetsLoaded = false; confirmed = false; failure = '';
     const generation = ++targetGeneration;
     if (!bridge) return;
     try {
-      const data = await api<{ targets: string[]; addressLookup?: boolean; enableRtsp?: boolean }>({ path: '/api/v1/admin/bridges/' + bridge + '/enrollment-targets' });
+      const data = await api<{ targets: string[]; addressLookup?: boolean; firstPasswordByAddress?: boolean; enableRtsp?: boolean }>({ path: '/api/v1/admin/bridges/' + bridge + '/enrollment-targets' });
       if (generation === targetGeneration) {
         canEnableRtsp = data.enableRtsp === true;
+        firstPasswordByAddress = data.firstPasswordByAddress === true;
+        if (firstPasswordByAddress && method === 'initialize') { method = 'setup'; enableRtsp = false; }
         addressLookup = data.addressLookup === true;
         targets = data.targets;
         target = targets.length === 1 ? targets[0] : '';
@@ -141,17 +151,20 @@
     const id = operationId();
     try {
       if (action === 'start') {
-        const camera = useAddress ? identified : null;
-        if (!confirmed || (useAddress && (!camera || !labelMatches))) return;
+        const camera = useAddress && !setupByAddress ? identified : null;
+        if (!confirmed || !canStart) return;
         selected = id;
         const value = await api<Outcome>({
           path: '/api/v1/enrollments', method: 'POST', csrf,
-          body: { operationId: id, bridge, target: camera?.target ?? target, address: camera?.address, port: camera?.port,
-            uid: camera?.uid ?? (uid || undefined), serial: camera ? camera.serial || undefined : serial || undefined, method, enableRtsp: canEnableRtsp && enableRtsp ? true : undefined, confirmation: confirmed }
+          body: { operationId: id, bridge, ...(setupByAddress
+            ? { address:address.trim(), port, initialPassword, method:'initialize' }
+            : { target:camera?.target ?? target, address:camera?.address, port:camera?.port, method }),
+            uid: camera?.uid ?? (uid || undefined), serial: camera ? camera.serial || undefined : serial || undefined,
+            enableRtsp: canEnableRtsp && enableRtsp ? true : undefined, confirmation: confirmed }
         });
         progress = value.data;
         message = outcomeFeedback(value);
-        wipeWifi(); confirmed = false; identityDialog?.close();
+        initialPassword = ''; wipeWifi(); confirmed = false; identityDialog?.close();
         await load();
       } else if (selected) {
         const path = '/api/v1/enrollments/' + selected;
@@ -175,7 +188,7 @@
   onDestroy(() => { wipeWifi(); if (typeof MediaStream !== 'undefined') stopScan(); });
 </script>
 
-<svelte:window onpagehide={wipeWifi} />
+<svelte:window onpagehide={() => { initialPassword = ''; wipeWifi(); }} />
 
 <section class="panel stack">
   <h2 class="panel-title">{t('enrollment')}</h2>
@@ -211,22 +224,30 @@
     <div class="form-grid">
       <SearchSelect label={t('bridge')} bind:value={bridge} onchange={loadTargets}
         options={bridges.filter(item => item.enrollment).map(item => ({ value: item.id, label: item.label }))} />
-      {#if addressLookup && targets.length}
+      {#if !setupByAddress && addressLookup && targets.length}
         <label>{t('enrollment-source')}<select bind:value={namedTarget} onchange={resetLookup}>
           <option value={false}>{t('enrollment-by-address')}</option>
           <option value={true}>{t('enrollment-target')}</option>
         </select></label>
       {/if}
-      {#if !useAddress}
+      {#if !setupByAddress && !useAddress}
         <SearchSelect label={t('enrollment-target')} bind:value={target} disabled={!targets.length} onchange={resetLookup}
           options={targets.map(item => ({ value: item, label: item }))} />
       {/if}
-      <label>{t('enrollment-method')}<select bind:value={method} onchange={() => { enableRtsp = method === 'initialize'; resetLookup(); }}>
-        <option value="initialize">{t('enrollment-init')}</option>
+      <label>{t('enrollment-method')}<select bind:value={method} onchange={() => { initialPassword = ''; enableRtsp = method === 'initialize'; resetLookup(); }}>
+        {#if firstPasswordByAddress}<option value="setup">{t('enrollment-first-by-address')}</option>{/if}
+        <option value="initialize">{t(firstPasswordByAddress ? 'enrollment-use-configured-first' : 'enrollment-init')}</option>
         <option value="import">{t('enrollment-import')}</option>
       </select></label>
     </div>
-    {#if useAddress}
+    {#if setupByAddress}
+      <div class="form-grid">
+        <label>{t('enrollment-address')}<input bind:value={address} oninput={resetLookup} autocomplete="off" required /></label>
+        <label>{t('enrollment-port')}<input type="number" min="1" max="65535" bind:value={port} oninput={resetLookup} placeholder="9000" /></label>
+        <label>{t('enrollment-new-admin-password')}<input type="password" bind:value={initialPassword} oninput={() => confirmed = false} autocomplete="new-password" minlength="8" maxlength="31" required /></label>
+      </div>
+      <p class="muted">{t('enrollment-first-by-address-help')}</p>
+    {:else if useAddress}
       <form class="stack" onsubmit={event => { event.preventDefault(); void identifyCamera(); }}>
         <div class="form-grid">
           <label>{t('enrollment-address')}<input bind:value={address} oninput={resetLookup} autocomplete="off" required /></label>
@@ -252,8 +273,8 @@
     {#if canEnableRtsp}
       <label class="check"><input type="checkbox" bind:checked={enableRtsp} disabled={busy} />{t('enrollment-enable-rtsp')}</label>
     {/if}
-    <label class="check"><input type="checkbox" bind:checked={confirmed} disabled={useAddress && !labelMatches} />{t('enrollment-confirm')}</label>
-    <div class="row"><button class="primary" disabled={busy || !bridge || !confirmed || (useAddress ? !labelMatches : !verified || !target || (method === 'initialize' && !uid))} onclick={() => enroll('start')}>{t('enrollment-start')}</button></div>
+    <label class="check"><input type="checkbox" bind:checked={confirmed} disabled={setupByAddress ? !canStart : useAddress && !labelMatches} />{t('enrollment-confirm')}</label>
+    <div class="row"><button class="primary" disabled={busy || !bridge || !confirmed || !canStart} onclick={() => enroll('start')}>{t('enrollment-start')}</button></div>
   {:else}
     <p class="muted">{t('enrollment-unavailable')}</p>
   {/if}
@@ -262,7 +283,7 @@
       options={enrollments.map(item => ({ value: item.id, label: item.bridge_id + ' · ' + item.id.slice(0, 8) }))} />
     <div class="row">
       <button disabled={!selected || busy} onclick={() => enroll('status')}>{t('refresh')}</button>
-      {#if progress?.status !== 'active'}<button disabled={!selected || busy} onclick={() => enroll('resume')}>{t('enrollment-resume')}</button>{/if}
+      {#if progress?.status !== 'active' && progress?.status !== 'verified'}<button disabled={!selected || busy} onclick={() => enroll('resume')}>{t('enrollment-resume')}</button>{/if}
       {#if progress?.status === 'local-setup-required'}<button disabled={busy} onclick={() => enroll('import')}>{t('enrollment-switch')}</button>{/if}
     </div>
   {/if}
