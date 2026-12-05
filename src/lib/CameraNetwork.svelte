@@ -156,7 +156,6 @@
       {#if network?.wifi?.ssid}<p>{t('network-current-ssid', {name:network.wifi.ssid})}</p>{/if}
       {#if canEdit}
         <form class="stack" onsubmit={event=>{event.preventDefault();void save();}}>
-          <p class="muted">{t('network-wired-help')}</p>
           <div class="form-grid">
             <label>{t('wifi-ssid')}<input list={listId} disabled={busy} autocomplete="off" bind:value={ssid} required /></label>
             {#if !openNetwork}<label>{t('wifi-password')}<input type="password" autocomplete="new-password" disabled={busy} bind:value={password} required /></label>{/if}
