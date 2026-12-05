@@ -646,6 +646,7 @@
   "reolink-wui-dashboard": "Dashboard",
   "reolink-wui-preview-alt": "{$camera} camera preview",
   "reolink-wui-preview-waiting": "Waiting for a frame…",
+  "reolink-wui-preview-camera-offline": "This camera is offline.",
   "reolink-wui-preview-offline": "Preview unavailable. Retrying…",
   "reolink-wui-preview-connecting": "Waiting for preview settings from the bridge…",
   "reolink-wui-preview-bridge-offline": "Bridge HTTP API is offline. Reconnecting…",

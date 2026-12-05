@@ -184,6 +184,8 @@ for (const mode of ['browser','proxy']) {
         viewer,'Test viewer','fixture-viewer',await passwordHash({ password:localPassword }));
       const [camera] = await runtime.sql.query('SELECT id FROM cameras WHERE remote_id=$1','alpha');
       await runtime.sql.query('INSERT INTO grants VALUES ($1,$2,$3)',viewer,camera.id,JSON.stringify(['view','events','media.live']));
+      const [viewOnlyCamera] = await runtime.sql.query('SELECT id FROM cameras WHERE remote_id=$1','beta');
+      await runtime.sql.query('INSERT INTO grants VALUES ($1,$2,$3)',viewer,viewOnlyCamera.id,JSON.stringify(['view']));
       await eventually(async () => fetch(publicOrigin+'/livez').then(response => response.ok,()=>false));
       await eventually(() => runtime.bridges.get('lab').feedReady);
       const prefix = mode === 'browser' ? '/ui/api' : '/front';
@@ -217,6 +219,13 @@ for (const mode of ['browser','proxy']) {
       await page.getByRole('button',{name:/^Loading dock/}).click();
       await expect(page.getByRole('heading',{name:'Loading dock'})).toBeVisible();
       await expect(page.getByText('Event feed connected')).toBeVisible();
+      const livePreview = page.locator('.live-preview-target');
+      await expect(livePreview.locator('img')).toBeVisible();
+      await bridge.snapshot('alpha','availability',{online:false,updated_at:new Date().toISOString()});
+      await expect(livePreview.getByText('This camera is offline.')).toBeVisible();
+      await expect(livePreview.locator('img')).toBeVisible();
+      await bridge.snapshot('alpha','availability',{online:true,updated_at:new Date().toISOString()});
+      await expect(livePreview.getByText('This camera is offline.')).toHaveCount(0);
       expect(observed.some(item => new URL(item.url).pathname === prefix + '/v1/events')).toBe(true);
       const moreInfo = page.getByRole('button',{name:'More info',exact:true});
       await runtime.bridges.get('lab').refreshInventory();
@@ -739,6 +748,14 @@ for (const mode of ['browser','proxy']) {
       await page.getByLabel('Password',{exact:true}).fill(localPassword);
       await login.click();
       await expect(page.locator('html')).toHaveAttribute('data-palette','paper');
+      await page.goto(publicOrigin+'/monitor?camera='+viewOnlyCamera.id);
+      const deniedMessage = 'Your account does not have live-view access to this camera.';
+      await expect(livePreview).toHaveText(deniedMessage);
+      await bridge.snapshot('beta','availability',{online:false,updated_at:new Date().toISOString()});
+      await expect(livePreview).toHaveText('This camera is offline.');
+      await expect(livePreview.locator('img')).toHaveCount(0);
+      await bridge.snapshot('beta','availability',{online:true,updated_at:new Date().toISOString()});
+      await expect(livePreview).toHaveText(deniedMessage);
       await page.getByRole('link',{name:'Settings',exact:true}).click();
       await expect(page.getByRole('link',{name:'Default appearance',exact:true})).toHaveCount(0);
       await page.getByRole('combobox',{name:'Theme',exact:true}).selectOption('terminal');

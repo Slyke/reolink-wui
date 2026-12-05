@@ -6,7 +6,7 @@
   import CameraPtz from './CameraPtz.svelte';
   import CameraPresetShortcuts from './CameraPresetShortcuts.svelte';
   import { dismissOnBackdrop } from './dialog.js';
-  import { savedCameraPreference, type Camera } from './models.js';
+  import { cameraStatus, savedCameraPreference, type Camera } from './models.js';
   import { useWorkspace } from './workspace.js';
 
   import { isLiveStream, liveStreams, type LiveStream as Quality } from '../../shared/playback.js';
@@ -20,6 +20,7 @@
   const id = $props.id();
   const base = $derived('/api/v1/cameras/' + camera.id);
   const enabled = $derived(camera.capabilities.preview);
+  const cameraOffline = $derived(cameraStatus(camera) === 'offline');
   const previewPending = $derived(camera.capabilities.mediaAllowed && (camera.capabilities.previewState === 'unknown' || camera.capabilities.previewState === 'offline'));
   const canStream = $derived(camera.capabilities.media.length > 0);
   const showPtz = $derived(camera.capabilities.ptz?.supported && (camera.capabilities.ptz.read || camera.capabilities.ptz.write));
@@ -381,7 +382,13 @@
       <img src={image} alt={t('preview-alt', { camera: name })}
         onload={() => { previewLoaded = true; }}
         onerror={() => { failed = true; previewLoaded = false; }} />
-      {#if failed}<small class="preview-notice"><RequestFeedback value={previewError ?? t('preview-stale')} context={previewError ? t('preview-stale') : undefined} failed /></small>{/if}
+      {#if cameraOffline}
+        <small class="preview-notice">{t('preview-camera-offline')}</small>
+      {:else if failed}
+        <small class="preview-notice"><RequestFeedback value={previewError ?? t('preview-stale')} context={previewError ? t('preview-stale') : undefined} failed /></small>
+      {/if}
+    {:else if cameraOffline}
+      <p>{t('preview-camera-offline')}</p>
     {:else if enabled && failed}
       <p><RequestFeedback value={previewError ?? t('preview-offline')} context={previewError ? t('preview-offline') : undefined} failed /></p>
     {:else}
