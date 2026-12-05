@@ -52,7 +52,7 @@ export const groupFor = (setting: z.infer<typeof settingSchema>['setting']): Set
   return 'ai';
 };
 
-const displayText = (value: unknown) => (
+export const displayText = (value: unknown) => (
   typeof value === 'string' && value.length <= 200 && !/[\x00-\x1F\x7F]|:\/\//.test(value) ? value : undefined
 );
 const bool = (value: unknown) => typeof value === 'boolean' ? value : undefined;
@@ -65,12 +65,14 @@ const range = (value: unknown) => {
   return min !== undefined && max !== undefined && min <= max ? { min, max } : undefined;
 };
 
-export const information = ({ state, camera, serial }: { state: Map<string, Envelope>; serial?: string; camera?: { verified_uid: string | null; hardware_source: string | null; remote_id: string } }) => {
+export const information = ({ state, camera, serial, displayName }: { state: Map<string, Envelope>; serial?: string; displayName?: string; camera?: { verified_uid: string | null; hardware_source: string | null; remote_id: string } }) => {
   const info = state.get('info');
   const native = record(info?.baichuan);
   const onvif = record(info?.onvif);
+  const label = displayName ?? displayText(info?.displayName);
   return {
-    name: displayText(record(info?.display).name) ?? displayText(native.name ?? onvif.name),
+    displayName: label,
+    name: label ?? displayText(record(info?.display).name) ?? displayText(native.name ?? onvif.name),
     deviceUid: camera?.verified_uid ?? undefined,
     hardwareSerial: serial ?? (camera?.hardware_source === 'serial' && !/^\d+$/.test(camera.remote_id) ? camera.remote_id : undefined),
     model: displayText(native.model ?? onvif.model),

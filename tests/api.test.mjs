@@ -1804,6 +1804,16 @@ test('same-name cameras keep separate UIDs, offline tiles and recovery settings 
   assert.equal((await rows()).length,2);
   assert.equal((await setting({cameraId:alpha.id,seconds:null})).statusCode,200);
   assert.deepEqual(fixture.recoverySettings(),{defaultSeconds:75,cameras:{}});
+  await instance.runtime.sql.query('UPDATE cameras SET last_route=$1 WHERE id=$2','alpha',alpha.id);
+  await fixture.reportInventory([ids.alpha,'beta'],{[ids.alpha]:null,beta:ids.beta},{
+    [ids.alpha]:{identitySource:null,lastKnownStableId:ids.alpha,online:false,displayName:'Kitchen'},
+    beta:{...known.beta,displayName:'Kitchen'}
+  },false);
+  await instance.runtime.bridges.get('lab').refreshInventory();
+  const renamed = await rows();
+  assert.equal(renamed.length,2);
+  assert.ok(renamed.every(c=>c.name==='Kitchen' && c.displayName==='Kitchen'));
+  assert.equal(renamed.find(c=>c.id===alpha.id).availability.online,false);
   await fixture.reportInventory(['beta'],{beta:ids.beta},{beta:known.beta},false);
   await instance.runtime.bridges.get('lab').refreshInventory();
   assert.deepEqual((await rows()).map(c=>c.id),[beta.id]);

@@ -221,7 +221,7 @@ export class Runtime {
           });
         }
         if (hardware) {
-          const label = information({state:bridge.state(publicId)}).name;
+          const label = information({state:bridge.state(publicId),displayName:bridge.displayName(remote)}).name;
           if (row.last_route !== publicId || (label && row.last_display_name !== label)) {
             await this.sql.query('UPDATE cameras SET last_route=$1,last_display_name=COALESCE($2,last_display_name) WHERE id=$3 AND remote_id=$4',
               publicId,label ?? null,row.id,remote);
@@ -404,7 +404,7 @@ export class Runtime {
     }
     const [defaults] = await this.sql.query<{seconds:number}>('SELECT address_recovery_seconds AS seconds FROM instance_settings WHERE id=1');
     return rows.map(({ row, bridge, remote, pending, offline }) => {
-      const info = information({ state: remote ? bridge.state(remote) : new Map(), camera: row, serial: remote ? bridge.hardware(remote)?.serial : undefined });
+      const info = information({ state: remote ? bridge.state(remote) : new Map(), camera: row, displayName:bridge.displayName(row.remote_id), serial: remote ? bridge.hardware(remote)?.serial : undefined });
       return {
         id: row.id, previousIds: previous.get(row.id), ...info, name: info.name ?? row.last_display_name ?? (pending ? pending.name : undefined),
         addressRecoveryConfigurable: Boolean(row.hardware_source), addressRecoveryDefaultSeconds: defaults.seconds, addressRecoverySeconds: row.address_recovery_seconds,

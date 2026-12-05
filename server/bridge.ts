@@ -12,7 +12,7 @@ import { isLiveStream } from '../shared/playback.js';
 import { settingsGroups, type SettingsGroup } from '../shared/access.js';
 import { correlationPattern, segment } from '../shared/urls.js';
 
-import { eventData, information, type CameraEvent } from './cameras.js';
+import { displayText, eventData, information, type CameraEvent } from './cameras.js';
 import type { EventSource, FeedConnectionFailure, FeedGap } from '../shared/events.js';
 
 type BridgeInterruption = Extract<FeedGap, { cause: 'bridge-connection' }>;
@@ -71,6 +71,8 @@ export class Bridge {
   private lastFeed?: EventSource;
   private readonly recent = new Map<string, { source: EventSource; expires: number }>();
   private inventoryIds?: Map<string, string>;
+  private displayNames = new Map<string,string>();
+  displayName(stable: string) { return this.displayNames.get(stable); }
   private hardwareInventory = new Map<string, { source: string; previous: string; serial?: string }>();
   private inventoryIdentitySupport = false;
   // Configured routes lacking a hardware identity can only supply offline roster status.
@@ -82,8 +84,8 @@ export class Bridge {
   }
   offlineRoute(route: string | null, stable:string) {
     return this.inventoryIds !== undefined && !this.inventoryFailed &&
-      (route !== null ? this.unverifiedRoutes.has(route) && (!this.unresolved.get(route) || this.unresolved.get(route)?.stable === stable)
-        : [...this.unresolved].some(([route,camera]) => camera.stable === stable && this.offlineRoutes.has(route)));
+      ((route !== null && this.unverifiedRoutes.has(route) && (!this.unresolved.get(route) || this.unresolved.get(route)?.stable === stable))
+        || [...this.unresolved].some(([id,camera]) => camera.stable === stable && this.offlineRoutes.has(id)));
   }
   get inventoryUnavailable() { return this.inventoryFailed || this.inventoryIds === undefined; }
 
@@ -598,9 +600,11 @@ export class Bridge {
         typeof item.id === 'string' && this.inScope(item.id)
       )).slice(0, 128);
       const ids = new Map<string,string>();
+      const names = new Map<string,string>();
       const hardware = new Map<string,{ source: string; previous: string; serial?: string }>();
       const unresolved = new Map<string, { stable: string; name: string }>();
       for (const camera of cameras) {
+        const name = displayText(camera.displayName);
         if ('identitySource' in camera) {
           if (camera.stableId === null) {
             // Keep the last verified name for the roster only. The route stays out of ids() and remoteId().
@@ -608,7 +612,8 @@ export class Bridge {
             const saved = typeof camera.lastKnownStableId === 'string' && segment.test(camera.lastKnownStableId) ? camera.lastKnownStableId : undefined;
             const stable = this.hardwareInventory.has(camera.id) ? this.inventoryIds?.get(camera.id) : previous?.stable ?? saved;
             if (camera.active !== false && stable) {
-              unresolved.set(camera.id, { stable, name: previous?.name ?? information({ state: this.state(camera.id) }).name ?? camera.id });
+              if (name) names.set(stable,name);
+              unresolved.set(camera.id, { stable, name: name ?? previous?.name ?? information({ state: this.state(camera.id) }).name ?? camera.id });
             }
             continue;
           }
@@ -621,6 +626,7 @@ export class Bridge {
         const stable = camera.stableId ?? camera.id;
         if (typeof stable !== 'string' || !segment.test(stable) || ids.has(camera.id)) throw new Failure('BRIDGE_UNAVAILABLE',502);
         ids.set(camera.id,stable);
+        if (name) names.set(stable,name);
       }
       if (new Set(ids.values()).size !== ids.size) throw new Failure('BRIDGE_UNAVAILABLE',502);
       const active = new Set(cameras.filter(camera => camera.active !== false).map(camera => camera.id));
@@ -646,6 +652,8 @@ export class Bridge {
         }
       }
       const previous = this.inventoryIds;
+      const namesChanged = names.size !== this.displayNames.size || [...names].some(([id,name]) => this.displayNames.get(id) !== name);
+      this.displayNames = names;
       const pendingChanged = unresolved.size !== this.unresolved.size || [...unresolved].some(([route, item]) => this.unresolved.get(route)?.stable !== item.stable);
       const offlineRoutes = new Set(cameras.filter(c => c.active !== false && c.stableId === null && c.online === false).map(c => c.id));
       const offlineChanged = offlineRoutes.size !== this.offlineRoutes.size || [...offlineRoutes].some(id => !this.offlineRoutes.has(id));
@@ -657,7 +665,7 @@ export class Bridge {
       this.inventoryIds = ids;
       this.inventoryIdentitySupport = cameras.some(camera => typeof camera.stableId === 'string');
       const topicsChanged = this.broker?.setCameraIds(mqttIds);
-      if (restored || topicsChanged || pendingChanged || offlineChanged || !previous || ids.size !== previous.size || [...ids].some(([id, stable]) => previous.get(id) !== stable)) {
+      if (restored || topicsChanged || namesChanged || pendingChanged || offlineChanged || !previous || ids.size !== previous.size || [...ids].some(([id, stable]) => previous.get(id) !== stable)) {
         this.channel.emit('update', { kind: 'feed' });
       }
       return true;

@@ -40,7 +40,7 @@ export const cameraRoutes = ({ api, path, runtime }: { api: FastifyInstance; pat
   });
   api.get<{ Params: { id: string } }>(cameras + '/:id', async request => {
     const { row, bridge, grant } = await runtime.camera({ request, id: request.params.id, permission: 'view' });
-    return { id: row.id, ...information({ state: bridge.state(row.routeId), camera: row, serial: bridge.hardware(row.routeId)?.serial }), ...visibleState({ bridge, remote: row.routeId, grant }) };
+    return { id: row.id, ...information({ state: bridge.state(row.routeId), camera: row, displayName:bridge.displayName(row.remote_id), serial: bridge.hardware(row.routeId)?.serial }), ...visibleState({ bridge, remote: row.routeId, grant }) };
   });
   api.get<{ Params: { id: string } }>(cameras + '/:id/capabilities', async request => {
     const { row, bridge, grant } = await runtime.camera({ request, id: request.params.id, permission: 'view' });

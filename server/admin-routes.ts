@@ -67,7 +67,7 @@ export const adminRoutes = ({ api, path, runtime }: { api: FastifyInstance; path
         const bridge = runtime.bridges.get(row.bridge_id);
         const remote = bridge?.remoteId(row.remote_id);
         return bridge && remote
-          ? [{ id: row.id, bridge: row.bridge_id, label: information({ state: bridge.state(remote) }).name ?? remote }]
+          ? [{ id: row.id, bridge: row.bridge_id, label: information({ state: bridge.state(remote), displayName:bridge.displayName(row.remote_id) }).name ?? remote }]
           : [];
       })
     };

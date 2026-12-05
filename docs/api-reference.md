@@ -237,6 +237,8 @@ An authenticated write with a missing or mismatched CSRF token returns `403`. Th
 
 #### `GET /api/v1/cameras`
 
+Camera entries include `displayName` when the bridge configures a label. The WUI uses it for `name` and falls back to the camera-reported name. Camera UUIDs and hardware UIDs remain independent of the display name.
+
 Lists cameras visible to the account, in its saved order. Each entry includes permission-filtered capabilities. Administrators also receive `inventory` (`no-bridge`, `waiting`, `empty` or `discovered`). Example for a viewer.
 
 ```http
