@@ -1,6 +1,6 @@
 <script lang="ts">
   import RequestFeedback from './RequestFeedback.svelte';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import type { IScannerControls } from '@zxing/browser';
   import { api, errorFeedback, operationId, outcomeFeedback, t, type Outcome, type Feedback } from './api.js';
   import type { BridgeSummary } from './models.js';
@@ -10,6 +10,8 @@
 
   let { csrf, bridges, refreshInventory }: { csrf: string; bridges: BridgeSummary[]; refreshInventory: () => Promise<void> } = $props();
   let uid = $state(''), serial = $state('');
+  let uidInput: HTMLInputElement;
+  let wifiUidError = $state(false);
   let bridge = $state(''), target = $state(''), method = $state('initialize'), confirmed = $state(false);
   let targets = $state<string[]>([]), targetsLoaded = $state(false);
   type CameraIdentity = { target: string; address: string; port: number; uid: string; serial?: string | null; model?: string | null };
@@ -24,7 +26,7 @@
   const useAddress = $derived(addressLookup && !namedTarget);
   const labelMatches = $derived(!!identified && (!uid || uid.toUpperCase() === identified.uid.toUpperCase())
     && (!serial || (identified.serial ? serial.toUpperCase() === identified.serial.toUpperCase() : !!uid)));
-  let ssid = $state(''), password = $state(''), code = $state('');
+  let ssid = $state(''), password = $state('');
   let wifiDialog: QrDialogHandle, identityDialog: QrDialogHandle;
   let video: HTMLVideoElement;
   let scanOn = $state(false), scanner: IScannerControls | undefined;
@@ -41,8 +43,7 @@
     ? firstPasswordByAddress && verified && !!uid && !!address.trim() && /^[ -~]{8,31}$/.test(initialPassword)
       && (port === undefined || Number.isInteger(port) && port >= 1 && port <= 65535)
     : useAddress ? labelMatches : verified && !!target && (method !== 'initialize' || !!uid));
-  const uidSuffix = (value: string) => value && validIdentifiers({uid:value,serial:''}) ? value.slice(-4) : '';
-  const setUid = (value: string) => { uid = value; code = uidSuffix(value); confirmed = false; };
+  const setUid = (value: string) => { uid = value; wifiUidError = false; confirmed = false; };
 
   const closeWifi = () => {
     clearTimeout(renew);
@@ -51,13 +52,21 @@
   const wipeWifi = () => {
     ssid = '';
     password = '';
-    code = '';
+    wifiUidError = false;
     closeWifi();
   };
-  const generateWifi = async () => {
+  const generateWifi = async (form: HTMLFormElement) => {
     failure = '';
+    if (!validIdentifiers({ uid, serial: '' })) {
+      closeWifi();
+      wifiUidError = true;
+      await tick();
+      uidInput.focus();
+      return;
+    }
+    if (!form.reportValidity()) return;
     try {
-      const payload = wifiBytes({ ssid, password, code });
+      const payload = wifiBytes({ ssid, password, code: uid.slice(-4) });
       if (await wifiDialog.show({ code: payload })) {
         clearTimeout(renew);
         renew = setTimeout(closeWifi, 120_000);
@@ -197,23 +206,25 @@
   {#if message}<p role="status"><RequestFeedback value={message} /></p>{/if}
   <div class="stack">
     <div class="form-grid">
-      <label>{t('uid')}<input value={uid} oninput={event => setUid(event.currentTarget.value)} maxlength="40" autocomplete="off" /></label>
+      <label>{t('uid')}<input bind:this={uidInput} value={uid} oninput={event => setUid(event.currentTarget.value)}
+        aria-invalid={wifiUidError || undefined} aria-describedby={wifiUidError ? 'wifi-uid-error' : undefined}
+        maxlength="40" autocomplete="off" /></label>
       <label>{t('serial')}<input bind:value={serial} oninput={() => confirmed = false} maxlength="64" autocomplete="off" /></label>
     </div>
+    {#if wifiUidError}<p id="wifi-uid-error" class="error" role="alert">{t('wifi-uid-required')}</p>{/if}
     <div class="row">
       <button onclick={scan}>{t(scanOn ? 'stop-scan' : 'scan')}</button>
       <button disabled={!verified} onclick={makeIdentity}>{t('enrollment-qr')}</button>
     </div>
     <div class="scan" hidden={!scanOn}><video muted playsinline bind:this={video} aria-label={t('scan')}></video></div>
   </div>
-  <details class="panel" ontoggle={event => { if (!event.currentTarget.open) closeWifi(); else if (!code) code = uidSuffix(uid); }}>
+  <details class="panel" ontoggle={event => { if (!event.currentTarget.open) closeWifi(); }}>
     <summary>{t('wifi')}</summary>
-    <form class="stack" autocomplete="off" onsubmit={event => { event.preventDefault(); void generateWifi(); }}>
+    <form class="stack" autocomplete="off" novalidate onsubmit={event => { event.preventDefault(); void generateWifi(event.currentTarget); }}>
       <small>{t('wifi-verified')} {t('wifi-ethernet')}</small>
       <p class="notice">{t('wifi-copy')}</p>
       <label>{t('wifi-ssid')}<input bind:value={ssid} autocomplete="off" maxlength="32" required /></label>
       <label>{t('wifi-password')}<input type="password" bind:value={password} autocomplete="off" maxlength="64" /></label>
-      <label>{t('wifi-code')}<input bind:value={code} autocomplete="off" minlength="4" maxlength="4" required /></label>
       <div class="row">
         <button class="primary">{t('wifi-generate')}</button>
         <button type="button" onclick={wipeWifi}>{t('wifi-clear')}</button>

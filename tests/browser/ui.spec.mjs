@@ -1994,6 +1994,17 @@ for (const mode of ['browser','proxy']) {
       await page.getByRole('combobox',{name:'Camera setup',exact:true}).selectOption('import');
       await expect(page.getByText(/target’s importPassword/)).toBeVisible();
       const wifiSection = page.locator('details').filter({has:page.locator('summary').filter({hasText:'Wi-Fi join QR'})});
+      const deviceUid = page.getByLabel('Device UID',{exact:true});
+      const generateWifi = wifiSection.getByRole('button',{name:'Generate Wi-Fi QR'});
+      const wifiQr = page.getByRole('dialog',{name:'Wi-Fi join QR'});
+      const qr = page.locator('canvas[aria-label="Private Wi-Fi setup QR"]');
+      const uidError = page.getByRole('alert').filter({hasText:'Enter or scan the full Device UID'});
+      const readWifiQr = async () => {
+        const rendered = PNG.sync.read(await qr.screenshot());
+        const luminance = Uint8ClampedArray.from({length:rendered.width*rendered.height},(_,i)=>rendered.data[4*i+1]);
+        const bitmap = new BinaryBitmap(new HybridBinarizer(new RGBLuminanceSource(luminance,rendered.width,rendered.height)));
+        return new QRCodeReader().decode(bitmap).getText();
+      };
       const checkWifiRow = async () => {
         const actions = await page.getByRole('button',{name:'Scan label',exact:true}).boundingBox();
         const fields = await page.getByLabel('Device UID',{exact:true}).locator('xpath=../..').boundingBox();
@@ -2003,6 +2014,21 @@ for (const mode of ['browser','proxy']) {
         expect(Math.abs(qr.width - fields.width)).toBeLessThanOrEqual(1);
       };
       await checkWifiRow();
+      await wifiSection.locator('summary').click();
+      await expect(page.getByRole('textbox',{name:/Device UID/})).toHaveCount(1);
+      await expect(wifiSection.getByLabel(/Device UID/)).toHaveCount(0);
+      await page.getByLabel('Hardware serial number').fill('TESTSERIAL');
+      await generateWifi.click();
+      await expect(uidError).toBeVisible();
+      await expect(deviceUid).toBeFocused();
+      await expect(deviceUid).toHaveAccessibleDescription(/full Device UID/);
+      await expect(wifiQr).toBeHidden();
+      await page.getByLabel('Wi-Fi network name').fill('Fixture Network QA');
+      await page.getByLabel('Wi-Fi password').fill('fixture-wifi-password-123');
+      await deviceUid.fill('A9B7');
+      await generateWifi.click();
+      await expect(uidError).toBeVisible();
+      await expect(wifiQr).toBeHidden();
       const scanImage=await QRCode.toBuffer('TESTUIDA9B7',{width:320,margin:4});
       await page.evaluate(bytes => {
         Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async () => {
@@ -2018,11 +2044,14 @@ for (const mode of ['browser','proxy']) {
         }});
       },[...scanImage]);
       await page.getByRole('button',{name:'Scan label',exact:true}).click();
-      await expect(page.getByLabel('Device UID',{exact:true})).toHaveValue('TESTUIDA9B7');
-      await page.locator('summary').filter({hasText:'Wi-Fi join QR'}).click();
-      await expect(page.getByLabel('Device UID (last four characters)',{exact:true})).toHaveValue('A9B7');
-      await page.locator('summary').filter({hasText:'Wi-Fi join QR'}).click();
-      await page.getByLabel('Device UID',{exact:true}).fill('TESTWUI001');
+      await expect(deviceUid).toHaveValue('TESTUIDA9B7');
+      await expect(uidError).toBeHidden();
+      await generateWifi.click();
+      await expect(wifiQr).toBeVisible();
+      expect(await readWifiQr()).toBe('<QR><S>Fixture Network QA</S><P>fixture-wifi-password-123</P><C>A9B7</C></QR>');
+      await wifiQr.getByRole('button',{name:'Close',exact:true}).click();
+      await wifiSection.locator('summary').click();
+      await deviceUid.fill('TESTWUI001');
       const enrollmentButton = page.getByRole('button',{name:'Show device ID QR'});
       const enrollmentQr = page.getByRole('dialog',{name:'WUI device enrollment code'});
       await enrollmentButton.click();
@@ -2035,37 +2064,28 @@ for (const mode of ['browser','proxy']) {
       await expect(enrollmentQr).toBeHidden();
       await expect(enrollmentButton).toBeFocused();
 
-      await page.locator('summary').filter({hasText:'Wi-Fi join QR'}).click();
-      await page.getByLabel('Wi-Fi network name').fill('Fixture Network QA');
-      await page.getByLabel('Wi-Fi password').fill('fixture-wifi-password-123');
-      await expect(page.getByLabel('Device UID (last four characters)',{exact:true})).toHaveValue('I001');
-      await page.getByLabel('Device UID (last four characters)',{exact:true}).fill('XY12');
-      await page.getByRole('button',{name:'Generate Wi-Fi QR'}).click();
-      const wifiQr = page.getByRole('dialog',{name:'Wi-Fi join QR'});
-      const qr = page.locator('canvas[aria-label="Private Wi-Fi setup QR"]');
+      await wifiSection.locator('summary').click();
+      await generateWifi.click();
       await expect(wifiQr).toBeVisible();
       await expect(qr).toHaveJSProperty('width', 640);
       expect((await qr.boundingBox()).width).toBeGreaterThan(400);
       await page.setViewportSize({width:390,height:844});
-      const rendered=PNG.sync.read(await qr.screenshot());
-      const luminance=Uint8ClampedArray.from({length:rendered.width*rendered.height},(_,i)=>rendered.data[4*i+1]);
-      const bitmap=new BinaryBitmap(new HybridBinarizer(new RGBLuminanceSource(luminance,rendered.width,rendered.height)));
-      expect(new QRCodeReader().decode(bitmap).getText()).toBe('<QR><S>Fixture Network QA</S><P>fixture-wifi-password-123</P><C>XY12</C></QR>');
+      expect(await readWifiQr()).toBe('<QR><S>Fixture Network QA</S><P>fixture-wifi-password-123</P><C>I001</C></QR>');
       await page.setViewportSize({width:1280,height:720});
       await page.mouse.click(2,2);
       await expect(wifiQr).toBeHidden();
       await expect(qr).toHaveJSProperty('width', 0);
       await expect(page.getByLabel('Wi-Fi network name')).toHaveValue('Fixture Network QA');
       await expect(page.getByLabel('Wi-Fi password')).toHaveValue('fixture-wifi-password-123');
-      await expect(page.getByLabel('Device UID (last four characters)',{exact:true})).toHaveValue('XY12');
-      await page.getByRole('button',{name:'Generate Wi-Fi QR'}).click();
+      await generateWifi.click();
       await expect(wifiQr).toBeVisible();
       await wifiQr.getByRole('button',{name:'Close',exact:true}).click();
       await expect(page.getByLabel('Wi-Fi password')).toHaveValue('fixture-wifi-password-123');
       await page.getByRole('button',{name:'Clear Wi-Fi details'}).click();
-      for (const field of ['Wi-Fi network name','Wi-Fi password','Device UID (last four characters)']) {
+      for (const field of ['Wi-Fi network name','Wi-Fi password']) {
         await expect(page.getByLabel(field,{exact:true})).toHaveValue('');
       }
+      await expect(deviceUid).toHaveValue('TESTWUI001');
       expect(JSON.stringify(observed)).not.toContain('fixture-wifi-password-123');
       expect(JSON.stringify(observed)).not.toContain('Fixture Network QA');
       await wifiSection.locator('summary').click();
@@ -2073,7 +2093,6 @@ for (const mode of ['browser','proxy']) {
       await page.getByRole('option',{name:/Fixture bridge/}).click();
       const setupMode = page.getByRole('combobox',{name:'Camera setup',exact:true});
       await setupMode.selectOption('setup');
-      await page.getByLabel('Device UID',{exact:true}).fill('TESTWUI001');
       await page.getByLabel('Camera IP address').fill('192.168.10.15');
       const firstPassword = page.getByLabel('New password for admin');
       await expect(firstPassword).toHaveAttribute('type','password');
