@@ -28,8 +28,9 @@
     && (!serial || (identified.serial ? serial.toUpperCase() === identified.serial.toUpperCase() : !!uid)));
   let ssid = $state(''), password = $state('');
   let wifiDialog: QrDialogHandle, identityDialog: QrDialogHandle;
-  let video: HTMLVideoElement;
-  let scanOn = $state(false), scanner: IScannerControls | undefined;
+  let video = $state<HTMLVideoElement>();
+  let scanOn = $state(false), scanHint = $state('');
+  let scanner: IScannerControls | undefined, scanStream: MediaStream | undefined;
   let renew: ReturnType<typeof setTimeout> | undefined;
   let scanGeneration = 0, targetGeneration = 0;
   let message = $state<Feedback>(''), failure = $state<Feedback>(''), busy = $state(false);
@@ -43,7 +44,7 @@
     ? firstPasswordByAddress && verified && !!uid && !!address.trim() && /^[ -~]{8,31}$/.test(initialPassword)
       && (port === undefined || Number.isInteger(port) && port >= 1 && port <= 65535)
     : useAddress ? labelMatches : verified && !!target && (method !== 'initialize' || !!uid));
-  const setUid = (value: string) => { uid = value; wifiUidError = false; confirmed = false; };
+  const setUid = (value: string) => { uid = value; wifiUidError = false; confirmed = false; if (!scanOn) scanHint = ''; };
 
   const closeWifi = () => {
     clearTimeout(renew);
@@ -87,26 +88,51 @@
     scanGeneration++;
     scanner?.stop();
     scanner = undefined;
-    if (video?.srcObject instanceof MediaStream) video.srcObject.getTracks().forEach(track => track.stop());
-    if (video) video.srcObject = null;
+    scanStream?.getTracks().forEach(track => track.stop());
+    scanStream = undefined;
     scanOn = false;
+    scanHint = '';
   };
   const scan = async () => {
     if (scanOn) { stopScan(); return; }
-    scanOn = true; failure = '';
+    failure = ''; message = ''; scanHint = '';
+    if (!navigator.mediaDevices?.getUserMedia) { failure = t('scan-unavailable'); return; }
+    scanOn = true;
+    scanHint = t('scan-starting');
     const generation = ++scanGeneration;
     try {
-      const { BrowserQRCodeReader } = await import('@zxing/browser');
+      const { scanLabels } = await import('./label-scanner.js');
       if (generation !== scanGeneration) return;
-      const reader = new BrowserQRCodeReader();
-      const controls = await reader.decodeFromVideoDevice(undefined, video, (result, _, controls) => {
-        if (!result || generation !== scanGeneration) return;
-        const parsed = parseDeviceLabel({ value: result.getText() });
-        if (parsed) { setUid(parsed.uid); serial = parsed.serial; stopScan(); controls.stop(); }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }
       });
-      if (generation !== scanGeneration) controls.stop();
-      else scanner = controls;
-    } catch { stopScan(); failure = t('error-BAD_INPUT'); }
+      if (generation !== scanGeneration) { stream.getTracks().forEach(track => track.stop()); return; }
+      scanStream = stream;
+      if (!video) throw new Error('Missing webcam preview');
+      scanHint = t('scan-aim');
+      const controls = await scanLabels(stream, video, text => {
+        if (generation !== scanGeneration) return;
+        const parsed = parseDeviceLabel({ value: text });
+        if (!parsed) {
+          scanHint = t(text.trimStart().startsWith('<QR>') ? 'scan-wifi-code' : 'scan-other-code');
+          return;
+        }
+        setUid(parsed.uid);
+        serial = parsed.serial;
+        stopScan();
+        scanHint = t('scan-complete');
+      }, () => {
+        if (generation !== scanGeneration) return;
+        stopScan();
+        failure = t('scan-read-error');
+      });
+      if (generation === scanGeneration) scanner = controls;
+      else controls.stop();
+    } catch (error) {
+      if (generation !== scanGeneration) return;
+      stopScan();
+      failure = t(error instanceof DOMException && error.name === 'NotAllowedError' ? 'scan-denied' : 'scan-unavailable');
+    }
   };
   const resetLookup = () => {
     ++lookupGeneration;
@@ -194,10 +220,10 @@
     const available = bridges.filter(item => item.enrollment);
     if (available.length === 1) { bridge = available[0].id; void loadTargets(); }
   });
-  onDestroy(() => { wipeWifi(); if (typeof MediaStream !== 'undefined') stopScan(); });
+  onDestroy(() => { wipeWifi(); stopScan(); });
 </script>
 
-<svelte:window onpagehide={() => { initialPassword = ''; wipeWifi(); }} />
+<svelte:window onpagehide={() => { initialPassword = ''; wipeWifi(); stopScan(); }} />
 
 <section class="panel stack">
   <h2 class="panel-title">{t('enrollment')}</h2>
@@ -216,7 +242,8 @@
       <button onclick={scan}>{t(scanOn ? 'stop-scan' : 'scan')}</button>
       <button disabled={!verified} onclick={makeIdentity}>{t('enrollment-qr')}</button>
     </div>
-    <div class="scan" hidden={!scanOn}><video muted playsinline bind:this={video} aria-label={t('scan')}></video></div>
+    {#if scanHint}<p role="status" class="muted">{scanHint}</p>{/if}
+    {#if scanOn}<div class="scan"><video muted playsinline bind:this={video} aria-label={t('scan')}></video></div>{/if}
   </div>
   <details class="panel" ontoggle={event => { if (!event.currentTarget.open) closeWifi(); }}>
     <summary>{t('wifi')}</summary>

@@ -23,6 +23,7 @@
   },
   "dependencies": {
     "@zxing/browser": "^0.1.5",
+    "@zxing/library": "^0.21.3",
     "fastify": "^5.7.0",
     "ioredis": "^5.11.1",
     "json5": "^2.2.3",

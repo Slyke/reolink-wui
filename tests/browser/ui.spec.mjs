@@ -2029,26 +2029,56 @@ for (const mode of ['browser','proxy']) {
       await generateWifi.click();
       await expect(uidError).toBeVisible();
       await expect(wifiQr).toBeHidden();
-      const scanImage=await QRCode.toBuffer('TESTUIDA9B7',{width:320,margin:4});
-      await page.evaluate(bytes => {
+      const labelUid = '9527SAMPLESN0001';
+      const pictures = await Promise.all([
+        QRCode.toBuffer('https://example.invalid/help',{scale:4}),
+        QRCode.toBuffer('<QR><S>test</S><P>local-only</P><C>0001</C></QR>',{scale:4}),
+        QRCode.toBuffer('REOLINK-WUI/1\nUID:CAMERASAMPLE0002\nSERIAL:LABEL-02',{scale:4,color:{dark:'#ffffff',light:'#000000'}}),
+        QRCode.toBuffer(labelUid,{scale:2,margin:4})
+      ]);
+      await page.evaluate(async bytes => {
+        const frames = await Promise.all(bytes.map(data => createImageBitmap(new Blob([new Uint8Array(data)],{type:'image/png'}))));
+        let frame = -1;
+        window.showLabelFrame = index => { frame = index; };
         Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async () => {
-          const canvas=document.createElement('canvas');canvas.width=320;canvas.height=320;
-          const image=await createImageBitmap(new Blob([new Uint8Array(bytes)],{type:'image/png'}));
-          const context=canvas.getContext('2d');context.drawImage(image,0,0);
-          const stream=canvas.captureStream(12);
-          const draw=setInterval(()=>{
-            if (stream.getVideoTracks()[0]?.readyState==='ended') clearInterval(draw);
-            else context.drawImage(image,0,0);
-          },75);
+          const canvas = document.createElement('canvas');
+          canvas.width = 1920; canvas.height = 1080;
+          const ctx = canvas.getContext('2d');
+          const draw = () => {
+            ctx.fillStyle = '#b9b9b9';
+            ctx.fillRect(0,0,canvas.width,canvas.height);
+            if (frames[frame]) ctx.drawImage(frames[frame],835,401);
+          };
+          draw();
+          const stream = canvas.captureStream(12);
+          const [track] = stream.getVideoTracks();
+          window.labelTrack = track;
+          const timer = setInterval(() => { if (track.readyState === 'ended') clearInterval(timer); else draw(); },80);
           return stream;
         }});
-      },[...scanImage]);
-      await page.getByRole('button',{name:'Scan label',exact:true}).click();
-      await expect(deviceUid).toHaveValue('TESTUIDA9B7');
+      },pictures.map(bytes => Array.from(bytes)));
+      const scanLabel = page.getByRole('button',{name:'Scan label',exact:true});
+      await scanLabel.click();
+      await expect(page.locator('video[aria-label="Scan label"]')).toHaveJSProperty('videoWidth',1920);
+      await page.evaluate(() => window.showLabelFrame(0));
+      await expect(page.getByText('QR code detected.',{exact:false})).toBeVisible();
+      await expect(deviceUid).toHaveValue('A9B7');
+      await page.evaluate(() => window.showLabelFrame(1));
+      await expect(page.getByText('Wi-Fi setup QR detected.',{exact:false})).toBeVisible();
+      await page.evaluate(() => window.showLabelFrame(2));
+      await expect(deviceUid).toHaveValue('CAMERASAMPLE0002');
+      await expect(page.getByLabel('Hardware serial number')).toHaveValue('LABEL-02');
+      await expect.poll(() => page.evaluate(() => window.labelTrack.readyState)).toBe('ended');
+      await page.evaluate(() => window.showLabelFrame(3));
+      await scanLabel.click();
+      await expect(deviceUid).toHaveValue(labelUid);
+      await expect(page.getByLabel('Hardware serial number')).toHaveValue('');
+      await expect(page.getByText('Camera label scanned.',{exact:false})).toBeVisible();
+      await expect.poll(() => page.evaluate(() => window.labelTrack.readyState)).toBe('ended');
       await expect(uidError).toBeHidden();
       await generateWifi.click();
       await expect(wifiQr).toBeVisible();
-      expect(await readWifiQr()).toBe('<QR><S>Fixture Network QA</S><P>fixture-wifi-password-123</P><C>A9B7</C></QR>');
+      expect(await readWifiQr()).toBe('<QR><S>Fixture Network QA</S><P>fixture-wifi-password-123</P><C>0001</C></QR>');
       await wifiQr.getByRole('button',{name:'Close',exact:true}).click();
       await wifiSection.locator('summary').click();
       await deviceUid.fill('TESTWUI001');

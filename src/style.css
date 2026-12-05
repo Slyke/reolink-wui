@@ -209,7 +209,7 @@ header.mast { border-bottom: 1px solid var(--color-border); background: var(--co
 .form-grid { display: grid; gap: .7rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
 fieldset.ai-settings { margin-inline: 0; }
 fieldset { min-width: 0; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
-.scan video { max-width: 100%; max-height: 14rem; }
+.scan video { display: block; max-width: 100%; max-height: min(50vh, 26rem); }
 .wrap { overflow-wrap: anywhere; }
 @media (max-width: 800px) { .dashboard { grid-template-columns: minmax(0, 1fr); } }
 
