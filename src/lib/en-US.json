@@ -231,6 +231,7 @@
   "reolink-wui-error-PTZ_PRESET_MISSING": "This preset is no longer on the camera.",
   "reolink-wui-error-PTZ_PRESET_POSITION_UNKNOWN": "The camera stayed at its starting position. Recall this preset from a different position using its dashboard button so the WUI can learn its coordinates.",
   "reolink-wui-error-PTZ_PRESET_CAPTURE_BUSY": "The camera reached the preset. The bridge is busy taking another snapshot. Refresh the preview to see the current view.",
+  "reolink-wui-error-PTZ_READ_FAILED": "The bridge could not read the camera’s position or presets.",
   "reolink-wui-error-PTZ_PRESET_CAPTURE_FAILED": "The camera reached the preset. The bridge could not refresh the image.",
   "reolink-wui-error-PTZ_ARRIVAL_UNVERIFIED": "Preset arrival could not be verified. Refresh the preview to see the current view.",
   "reolink-wui-ptz-command-status": "Command status",

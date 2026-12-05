@@ -635,7 +635,7 @@ test('PTZ distinguishes a confirmed stop from an unknown stop and reports when a
   assert.equal((await ptz(move)).statusCode,200);
 });
 
-test('HTTP reply loss reports unknown while the MQTT feed reconnects', async t => {
+test('lost HTTP replies distinguish writes from preset reads while the MQTT feed reconnects', async t => {
   const bridge = await fixtureBridge();
   t.after(() => bridge.close());
   const { app, runtime, incoming, seed, signIn } = await launch({ bridges:[bridge.config] });
@@ -670,6 +670,11 @@ test('HTTP reply loss reports unknown while the MQTT feed reconnects', async t =
   assert.equal((await send(uuid())).json().errorKey,'RECONCILE_REQUIRED');
   assert.equal(bridge.counts().writes,1);
   assert.equal((await app.inject('/livez')).statusCode,200);
+  bridge.lose();
+  const presets = await incoming({method:'POST',path:'/cameras/'+camera+'/ptz',headers,
+    payload:{operationId:uuid(),action:{op:'list_presets'}}});
+  assert.equal(presets.json().outcome,'rejected',presets.body);
+  assert.equal(presets.json().reason,'PTZ_READ_FAILED');
 });
 
 test('live delivery reports count only skipped alerts visible to the subscriber', async t => {

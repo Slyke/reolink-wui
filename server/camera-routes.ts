@@ -88,8 +88,16 @@ export const cameraRoutes = ({ api, path, runtime }: { api: FastifyInstance; pat
         )).length) {
           return { outcome: 'rejected', reason: 'PTZ_CANCELLED' };
         }
-        const response = await bridge.command({ camera: row.routeId, stableId: row.remote_id, id: operationId, command: { setting: 'ptz', action }, correlation: request.id });
+        const response = await bridge.command({
+          camera: row.routeId, stableId: row.remote_id, id: operationId, command: { setting: 'ptz', action }, correlation: request.id
+        }).catch((error: unknown) => {
+          if (read && error instanceof Failure && error.key === 'OUTCOME_UNKNOWN') throw new Failure('PTZ_READ_FAILED', 502);
+          throw error;
+        });
         const outcome = result({ reply: response, write: !read });
+        if (read && response.ok === false && response.errorKey === 'PTZ_CONNECT_FAILED') {
+          return { ...outcome, reason: 'PTZ_READ_FAILED' };
+        }
         // Native timed_move returns these Start errors only after an acknowledged Stop.
         // A failed Stop has its own error and must keep the unknown-outcome barrier.
         if (action.op === 'move' && ['PTZ_START_INTERRUPTED','PTZ_MOVE_START_FAILED'].includes(String(response.errorKey))) {
