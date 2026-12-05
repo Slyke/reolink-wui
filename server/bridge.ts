@@ -51,6 +51,20 @@ const request = ({ link, path, search, stableId, method, data, correlation, ifNo
   return fetch(at({ base: link.url, path, search }), options);
 };
 
+type AddressRecovery = { defaultSeconds:number; cameras:Record<string,number> };
+const validSeconds = (n:unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 86400;
+const parseRecovery = (v:Envelope):AddressRecovery | undefined => {
+  if (!validSeconds(v.defaultSeconds) || !v.cameras || typeof v.cameras !== 'object' || Array.isArray(v.cameras)) return;
+  const cameras:Record<string,number> = Object.create(null);
+  for (const [id,n] of Object.entries(v.cameras)) {
+    if (!validSeconds(n) || !segment.test(id)) return;
+    cameras[id] = n;
+  }
+  return {defaultSeconds:v.defaultSeconds,cameras};
+};
+const sameRecovery = (a:AddressRecovery,b:AddressRecovery) => a.defaultSeconds === b.defaultSeconds &&
+  Object.keys(a.cameras).length === Object.keys(b.cameras).length && Object.entries(a.cameras).every(([id,n]) => b.cameras[id] === n);
+
 export class Bridge {
   private readonly channel = new EventEmitter().setMaxListeners(0);
   private readonly feeds = new Map<EventSource, FeedState>();
@@ -59,6 +73,20 @@ export class Bridge {
   private inventoryIds?: Map<string, string>;
   private hardwareInventory = new Map<string, { source: string; previous: string; serial?: string }>();
   private inventoryIdentitySupport = false;
+  // Configured routes lacking a hardware identity can only supply offline roster status.
+  private unverifiedRoutes = new Set<string>();
+  private offlineRoutes = new Set<string>();
+  reportedOffline(route:string | null, stable:string) {
+    return (route !== null && this.offlineRoutes.has(route)) ||
+      [...this.unresolved].some(([route,camera]) => camera.stable === stable && this.offlineRoutes.has(route));
+  }
+  offlineRoute(route: string | null, stable:string) {
+    return this.inventoryIds !== undefined && !this.inventoryFailed &&
+      (route !== null ? this.unverifiedRoutes.has(route) && (!this.unresolved.get(route) || this.unresolved.get(route)?.stable === stable)
+        : [...this.unresolved].some(([route,camera]) => camera.stable === stable && this.offlineRoutes.has(route)));
+  }
+  get inventoryUnavailable() { return this.inventoryFailed || this.inventoryIds === undefined; }
+
   private unresolved = new Map<string, { stable: string; name: string }>();
 
   pendingCamera(stable: string) {
@@ -95,6 +123,27 @@ export class Bridge {
   private storageCameras = new Set<string>();
   private httpState?: boolean;
   cameraReadRetries?: number;
+  private desiredRecovery?: AddressRecovery;
+  private appliedRecovery?: AddressRecovery;
+  private recoveryUpdate: Promise<void> = Promise.resolve();
+
+  setAddressRecovery(settings: AddressRecovery) {
+    this.desiredRecovery = settings;
+    return this.applyAddressRecovery();
+  }
+
+  private applyAddressRecovery() {
+    this.recoveryUpdate = this.recoveryUpdate.then(async () => {
+      const desired = this.desiredRecovery, current = this.appliedRecovery;
+      if (!desired || !current || sameRecovery(desired,current)) return;
+      const response = await this.api({ path:'/settings/address-recovery', method:'PUT', data:desired, signal:AbortSignal.timeout(3000) });
+      const applied = parseRecovery(record(await jsonResponse({response})));
+      if (!response.ok || !applied || !sameRecovery(applied,desired)) throw new Error('Bridge rejected address recovery settings');
+      this.appliedRecovery = applied;
+    }).catch(() => { recordError({key:'BRIDGE_UNAVAILABLE', caller:'bridge::applyAddressRecovery', context:{bridge:this.config.id}}); });
+    return this.recoveryUpdate;
+  }
+
   private interruption?: BridgeInterruption;
   private coversCamera(source: EventSource, camera: string) {
     return source !== 'mqtt' || !this.config.mqtt?.cameraIds || this.config.mqtt.cameraIds.includes(camera);
@@ -546,7 +595,8 @@ export class Bridge {
           if (camera.stableId === null) {
             // Keep the last verified name for the roster only. The route stays out of ids() and remoteId().
             const previous = this.unresolved.get(camera.id);
-            const stable = this.hardwareInventory.has(camera.id) ? this.inventoryIds?.get(camera.id) : previous?.stable;
+            const saved = typeof camera.lastKnownStableId === 'string' && segment.test(camera.lastKnownStableId) ? camera.lastKnownStableId : undefined;
+            const stable = this.hardwareInventory.has(camera.id) ? this.inventoryIds?.get(camera.id) : previous?.stable ?? saved;
             if (camera.active !== false && stable) {
               unresolved.set(camera.id, { stable, name: previous?.name ?? information({ state: this.state(camera.id) }).name ?? camera.id });
             }
@@ -587,13 +637,17 @@ export class Bridge {
       }
       const previous = this.inventoryIds;
       const pendingChanged = unresolved.size !== this.unresolved.size || [...unresolved].some(([route, item]) => this.unresolved.get(route)?.stable !== item.stable);
+      const offlineRoutes = new Set(cameras.filter(c => c.active !== false && c.stableId === null && c.online === false).map(c => c.id));
+      const offlineChanged = offlineRoutes.size !== this.offlineRoutes.size || [...offlineRoutes].some(id => !this.offlineRoutes.has(id));
+      this.offlineRoutes = offlineRoutes;
+      this.unverifiedRoutes = new Set(cameras.filter(camera => camera.active !== false && camera.stableId === null).map(camera => camera.id));
       this.unresolved = unresolved;
       this.inventoryFailed = false;
       this.hardwareInventory = hardware;
       this.inventoryIds = ids;
       this.inventoryIdentitySupport = cameras.some(camera => typeof camera.stableId === 'string');
       const topicsChanged = this.broker?.setCameraIds(mqttIds);
-      if (restored || topicsChanged || pendingChanged || !previous || ids.size !== previous.size || [...ids].some(([id, stable]) => previous.get(id) !== stable)) {
+      if (restored || topicsChanged || pendingChanged || offlineChanged || !previous || ids.size !== previous.size || [...ids].some(([id, stable]) => previous.get(id) !== stable)) {
         this.channel.emit('update', { kind: 'feed' });
       }
       return true;
@@ -617,6 +671,7 @@ export class Bridge {
   private updateContract(contract: Envelope) {
     const previous = JSON.stringify([this.bridgeVersion, [...this.mediaStreams], [...this.previewCameras], [...this.recordingCameras], [...this.recordingPreviewCameras], [...this.recordingMetadataCameras], [...this.storageCameras], [...this.timeLapsePhotoCameras], [...this.mediaFileCameras], [...this.userCameras], [...this.networkCameras], [...this.displayCameras], [...this.clockCameras], [...this.firmwareCameras], [...this.encodingCameras]]);
     const ok = contract.version === 1;
+    this.appliedRecovery = ok ? parseRecovery(record(contract.addressRecovery)) : undefined;
     const retries = contract.cameraReadRetries;
     this.cameraReadRetries = ok && typeof retries === 'number' && Number.isInteger(retries) && retries >= 0 && retries <= maxCameraReadRetries ? retries : undefined;
     const reportedSettings = contract.settings;
@@ -678,6 +733,7 @@ export class Bridge {
       const response = await this.api({ path: '/contract', signal: AbortSignal.timeout(2000) });
       if (response.ok) {
         const ready = this.updateContract(record(await jsonResponse({ response })));
+        if (ready) await this.applyAddressRecovery();
         const desired = this.config.cameraReadRetries;
         if (ready && this.cameraReadRetries !== undefined && desired !== undefined && desired !== this.cameraReadRetries) {
           try {

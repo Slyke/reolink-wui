@@ -1,4 +1,12 @@
 {
+  "reolink-wui-address-warning": "! Warning",
+  "reolink-wui-address-warning-detail": "Using fallback address {$address} ({$position} of {$total}). The bridge checks earlier addresses every {$seconds} seconds.",
+  "reolink-wui-address-recovery-save": "Save interval",
+  "reolink-wui-address-recovery": "Camera address recovery",
+  "reolink-wui-address-recovery-default": "Default recovery interval (seconds)",
+  "reolink-wui-address-recovery-camera": "Recovery interval for this camera (seconds)",
+  "reolink-wui-address-recovery-inherit": "Use app default ({$seconds} seconds)",
+  "reolink-wui-address-recovery-help": "While using a fallback address, the bridge checks earlier addresses in reverse order until it finds one that works.",
   "reolink-wui-grant-permission-device.firmware.read": "Check camera firmware and upgrade status",
   "reolink-wui-grant-permission-device.firmware.update": "Install camera firmware",
   "reolink-wui-firmware-title": "Camera firmware",

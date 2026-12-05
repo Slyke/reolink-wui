@@ -1745,3 +1745,57 @@ test('PNG gap choices merge overlapping streams and keep camera-local day bounda
     {from:'00:00:00',to:'08:59:58'},{from:'10:00:01',to:'23:59:57'}
   ]);
 });
+
+test('same-name cameras keep separate UIDs, offline tiles and recovery settings across a cold start', async t => {
+  const dir = await mkdtemp(join(tmpdir(),'wui-offline-roster-'));
+  const fixture = await fixtureBridge();
+  const ids = {alpha:'952700TEST000001',beta:'952700TEST000002'};
+  const known = Object.fromEntries(Object.keys(ids).map(id=>[id,{identitySource:'uid',previousId:id}]));
+  let instance;
+  t.after(async () => { if (instance) await instance.app.close(); await fixture.close(); await rm(dir,{recursive:true,force:true}); });
+  const start = async () => {
+    instance = await launch({database:{driver:'sqlite',path:join(dir,'instance.sqlite')},bridges:[{...fixture.config,cameraIds:[]}]});
+    const bridge = instance.runtime.bridges.get('lab');
+    await bridge.refreshInventory();
+    await instance.runtime.sync();
+    await eventually(()=>bridge.feedReady);
+  };
+  await fixture.reportInventory(Object.keys(ids),ids,known);
+  await start();
+  await instance.seed({username:'operator',admin:true});
+  let headers = await instance.signIn('operator');
+  const rows = async () => (await instance.incoming({path:'/cameras',headers})).json().cameras;
+  const name = (route,value) => fixture.snapshot(route,'info',{stable_id:ids[route],identity_source:'uid',display:{name:value}});
+  await name('alpha','E1 Pro'); await name('beta','E1 Pro');
+  await eventually(async () => { const list=await rows(); return list.length===2 && list.every(c=>c.name==='E1 Pro'); });
+  const first = await rows();
+  const alpha=first.find(c=>c.deviceUid===ids.alpha), beta=first.find(c=>c.deviceUid===ids.beta);
+  assert.notEqual(alpha.id,beta.id);
+  await name('beta','Living Room');
+  await eventually(async () => (await rows()).find(c=>c.id===beta.id)?.name==='Living Room');
+  const route = {index:1,count:2,address:'192.0.2.2',recoverySeconds:60};
+  await fixture.snapshot('alpha','availability',{stable_id:ids.alpha,online:true,addressRoute:route});
+  await eventually(async () => (await rows()).find(c=>c.id===alpha.id)?.availability.addressRoute?.index===1);
+  const setting = async data => instance.incoming({path:'/admin/address-recovery',method:'PUT',headers,payload:{operationId:uuid(),...data}});
+  assert.equal((await setting({seconds:0})).statusCode,400);
+  assert.equal((await setting({seconds:75})).statusCode,200);
+  assert.equal((await setting({cameraId:alpha.id,seconds:9})).statusCode,200);
+  assert.deepEqual(fixture.recoverySettings(),{defaultSeconds:75,cameras:{[ids.alpha]:9}});
+  // Exercise a pre-migration row with a verified UID and no saved public route.
+  await instance.runtime.sql.query('UPDATE cameras SET last_route=NULL WHERE id=$1',alpha.id);
+  await instance.app.close(); instance=undefined;
+  await fixture.reportInventory(Object.keys(ids),{...ids,alpha:null},{...known,alpha:{identitySource:null,lastKnownStableId:ids.alpha,online:false}},false);
+  await start();
+  headers = await instance.signIn('operator');
+  const offline = (await rows()).find(c=>c.id===alpha.id);
+  assert.equal(offline.name,'E1 Pro'); assert.equal(offline.deviceUid,ids.alpha);
+  assert.equal(offline.availability.online,false); assert.equal(offline.capabilities.recordings,false);
+  assert.equal(offline.addressRecoveryDefaultSeconds,75); assert.equal(offline.addressRecoverySeconds,9);
+  assert.equal((await instance.incoming({path:'/cameras/'+alpha.id+'/events',headers})).statusCode,404);
+  assert.equal((await rows()).length,2);
+  assert.equal((await setting({cameraId:alpha.id,seconds:null})).statusCode,200);
+  assert.deepEqual(fixture.recoverySettings(),{defaultSeconds:75,cameras:{}});
+  await fixture.reportInventory(['beta'],{beta:ids.beta},{beta:known.beta},false);
+  await instance.runtime.bridges.get('lab').refreshInventory();
+  assert.deepEqual((await rows()).map(c=>c.id),[beta.id]);
+});

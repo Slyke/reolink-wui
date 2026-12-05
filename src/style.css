@@ -144,7 +144,7 @@ header.mast { border-bottom: 1px solid var(--color-border); background: var(--co
 .pill { display: inline-flex; width: max-content; align-items: center; gap: .45rem; border: 1px solid var(--color-border-strong); border-radius: 2rem; font-size: .73rem; padding: .16rem .55rem; }
 .pill::before { content: ''; width: .45rem; height: .45rem; border-radius: 100%; background: currentColor; }
 .pill[data-status='online'] { color: var(--color-mid-ink); }
-.pill[data-status='stale'], .pill[data-status='waiting'] { color: var(--color-warning-ink); }
+.pill[data-status='address-warning'], .pill[data-status='stale'], .pill[data-status='waiting'] { color: var(--color-warning-ink); }
 .pill[data-status='offline'] { color: var(--color-danger-ink); }
 .pill[data-status='triggered'] {
   color: var(--color-mid-ink); background: var(--color-mid-fill-strong); border-color: var(--color-mid-border);

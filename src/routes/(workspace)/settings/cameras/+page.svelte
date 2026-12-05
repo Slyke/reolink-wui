@@ -1,9 +1,10 @@
 <script lang="ts">
+  import AddressRecovery from '$lib/AddressRecovery.svelte';
   import RequestFeedback from '$lib/RequestFeedback.svelte';
   import { page } from '$app/state';
   import { onMount, tick } from 'svelte';
   import { api, errorFeedback, t, type Feedback } from '$lib/api.js';
-  import { currentCameraId, cameraStatus, type Camera } from '$lib/models.js';
+  import { currentCameraId, type Camera } from '$lib/models.js';
   import { useWorkspace } from '$lib/workspace.js';
   import SearchSelect from '$lib/SearchSelect.svelte';
   import type { SettingsGroup } from '../../../../../shared/access.js';
@@ -104,8 +105,15 @@
   {/if}
 </section>
 
+{#if admin && camera?.addressRecoveryConfigurable}
+  {#key camera.id}
+    <AddressRecovery cameraId={camera.id} seconds={camera.addressRecoverySeconds}
+      defaultSeconds={camera.addressRecoveryDefaultSeconds} onsave={refresh}/>
+  {/key}
+{/if}
+
 {#if camera}
-  {@const online = cameraStatus(camera) === 'online'}
+  {@const online = camera.availability.online === true && !camera.availability.stale}
   {@const base = '/api/v1/cameras/' + camera.id}
   {@const scheduleAccess = camera.capabilities.settings.recording_schedule}
   {@const caps = camera.capabilities}

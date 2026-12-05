@@ -274,7 +274,12 @@ export const capabilities = ({ bridge, remote, grant, proxy = false }: {
 export const available = ({ bridge, remote }: { bridge: Bridge; remote: string }) => {
   const source = bridge.state(remote).get('availability');
   const ready = bridge.cameraFeedReady(remote);
-  return { stale: !ready, online: ready ? bool(source?.online) : undefined, updatedAt: date(source?.updated_at) };
+  const raw = record(source?.addressRoute);
+  const addressRoute = typeof raw.index === 'number' && Number.isInteger(raw.index) && raw.index >= 0 &&
+    typeof raw.count === 'number' && Number.isInteger(raw.count) && raw.count > raw.index && typeof raw.address === 'string' &&
+    typeof raw.recoverySeconds === 'number' && raw.recoverySeconds > 0
+    ? {index:raw.index,count:raw.count,address:raw.address,recoverySeconds:raw.recoverySeconds} : undefined;
+  return { addressRoute, stale: !ready, online: ready ? bool(source?.online) : undefined, updatedAt: date(source?.updated_at) };
 };
 
 const allowedRange = ({ value, bounds }: { value: number; bounds?: { min: number; max: number } }) => (

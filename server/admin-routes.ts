@@ -117,6 +117,30 @@ export const adminRoutes = ({ api, path, runtime }: { api: FastifyInstance; path
     return sendOutcome({ reply, value: result });
   });
 
+  api.put(root + '/address-recovery', async (request, reply) => {
+    const { account } = await runtime.admin({request,mutate:true});
+    const seconds = z.number().int().min(1).max(86400);
+    const body = input({schema:z.union([
+      object({operationId, seconds}),
+      object({operationId, cameraId:uuid, seconds:seconds.nullable()})
+    ]),value:request.body});
+    const camera = 'cameraId' in body ? body.cameraId : undefined;
+    const result = await runtime.ops.run({
+      id:body.operationId, actor:account.id, action:'camera.address-recovery', resource:camera ?? 'instance',
+      correlation:request.id, input:{camera,seconds:body.seconds}, execute:async () => {
+        if (camera) {
+          const [saved] = await runtime.sql.query('UPDATE cameras SET address_recovery_seconds=$1 WHERE id=$2 AND hardware_source IS NOT NULL RETURNING id',body.seconds,camera);
+          if (!saved) throw new Failure('CAMERA_UNKNOWN',404);
+        } else {
+          await runtime.sql.query('UPDATE instance_settings SET address_recovery_seconds=$1 WHERE id=1',body.seconds);
+        }
+        await runtime.refreshAddressRecovery();
+        return {outcome:'confirmed',data:{seconds:body.seconds}};
+      }
+    });
+    return sendOutcome({reply,value:result});
+  });
+
   api.put(root + '/inventory-settings', async (request, reply) => {
     const { account } = await runtime.admin({ request, mutate: true });
     const { operationId: id, intervalSeconds } = input({

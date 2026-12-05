@@ -151,7 +151,11 @@ const migrations = [
     id TEXT PRIMARY KEY, camera_id TEXT NOT NULL REFERENCES cameras(id) ON DELETE CASCADE, history_key TEXT NOT NULL
   );
   CREATE INDEX camera_aliases_owner ON camera_aliases(camera_id);`,
-  `ALTER TABLE accounts ADD COLUMN viewer INTEGER NOT NULL DEFAULT 0 CHECK (viewer IN (0,1));`
+  `ALTER TABLE accounts ADD COLUMN viewer INTEGER NOT NULL DEFAULT 0 CHECK (viewer IN (0,1));`,
+  `ALTER TABLE cameras ADD COLUMN last_route TEXT;
+  ALTER TABLE cameras ADD COLUMN last_display_name TEXT;
+  ALTER TABLE cameras ADD COLUMN address_recovery_seconds INTEGER CHECK (address_recovery_seconds BETWEEN 1 AND 86400);
+  ALTER TABLE instance_settings ADD COLUMN address_recovery_seconds INTEGER NOT NULL DEFAULT 60 CHECK (address_recovery_seconds BETWEEN 1 AND 86400);`
 ];
 
 const openSqlite = ({ path }: { path: string }): Sql => {
@@ -263,6 +267,7 @@ export const openDb = async ({ config }: { config: Config['database'] }) => {
 
 export type CameraRef = {
   id: string; bridge_id: string; remote_id: string; hardware_source: string | null; verified_uid: string | null; history_key: string | null; rtsp_proxy: string | null;
+  last_route: string | null; last_display_name: string | null; address_recovery_seconds: number | null;
   preview_interval_ms: number; preview_refresh_on_alert: PreviewAlert; ptz_preferences: string | null; ptz_intent: string | null;
 };
 export type CameraAccess = CameraRef & { permissions: Permission[] };

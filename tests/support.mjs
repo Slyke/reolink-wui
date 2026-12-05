@@ -179,6 +179,7 @@ export const fixtureBridge = async ({ previewCameras = [], capture = false, webs
   let playbackFailure;
   let storageFailure;
   let cameraReadRetries = 2;
+  let addressRecovery = {defaultSeconds:60,cameras:{}};
   const ai = { ai_person:{sensitivity:76,delay_seconds:2}, ai_pet:{sensitivity:60,delay_seconds:0} };
   let lose = false;
   let ptzFailure;
@@ -399,8 +400,12 @@ export const fixtureBridge = async ({ previewCameras = [], capture = false, webs
       cameraReadRetries=retries;
       return res.end(JSON.stringify({retries}));
     }
+    if (req.url === '/api/settings/address-recovery' && req.method === 'PUT') {
+      addressRecovery = await read(req);
+      return res.end(JSON.stringify(addressRecovery));
+    }
     if (req.url === '/api/contract') return res.end(JSON.stringify({
-      version:1, cameraReadRetries, terminate, terminationOptions, talk:true, detectionZones:imageSettings, privacyMaskEditing:imageSettings, ftpDestination:imageSettings, deviceOptions:imageSettings, displayCameras:inventory, encodingCameras:inventory, clockCameras:inventory, rtspSettings:true, networkCameras:inventory, userCameras:inventory, settings:['leds','spotlight','motion','ai',...(imageSettings?['image']:[]),...(recordingSettings?['recording_schedule','time_lapse']:[])], eventStream:apiEvents, media:true, mediaCameras:{alpha:['main','sub','third'], beta:['main']},
+      version:1, cameraReadRetries, addressRecovery, terminate, terminationOptions, talk:true, detectionZones:imageSettings, privacyMaskEditing:imageSettings, ftpDestination:imageSettings, deviceOptions:imageSettings, displayCameras:inventory, encodingCameras:inventory, clockCameras:inventory, rtspSettings:true, networkCameras:inventory, userCameras:inventory, settings:['leds','spotlight','motion','ai',...(imageSettings?['image']:[]),...(recordingSettings?['recording_schedule','time_lapse']:[])], eventStream:apiEvents, media:true, mediaCameras:{alpha:['main','sub','third'], beta:['main']},
       mediaFileCameras:inventory, previewNotifications, recordingMetadataCameras:recordings?['alpha','beta']:[], previewCameras, recordingPreviewCameras:recordings?['alpha','beta']:[], timeLapsePhotoCameras:recordings?['alpha','beta']:[], storageCameras:recordings?['alpha','beta']:[], recordingsCameras:recordings&&playbackAvailable?['alpha','beta']:[], enrollment:!!enrollmentTargets, inventory:true, callbacks:true
     }));
     if (req.url === '/api/inventory') {
@@ -773,6 +778,7 @@ export const fixtureBridge = async ({ previewCameras = [], capture = false, webs
     setRecordingCount: value => { recordingCount = value; },
     setLegacyClock: value => { legacyClock=value; },
     setStorageFailure: value => { storageFailure = value; },
+    recoverySettings: () => addressRecovery,
     setCameraReadRetries: value => { cameraReadRetries = value; },
     cameraReadRetries: () => cameraReadRetries,
     setRecordingFailure: value => { playbackFailure = value; },

@@ -57,6 +57,10 @@
       <div><p class="eyebrow">{t('overview')}</p><h2>{camera.name ?? t('camera-noun')}</h2></div>
       <span class="pill" data-status={cameraStatus(camera)}>{t(cameraStatus(camera))}</span>
     </div>
+    {#if cameraStatus(camera) === 'address-warning' && camera.availability.addressRoute}
+      {@const route = camera.availability.addressRoute}
+      <p role="status">{t('address-warning-detail',{address:route.address,position:route.index+1,total:route.count,seconds:route.recoverySeconds})}</p>
+    {/if}
     <div class="row muted">
       <span>{camera.model ?? t('model-unknown')}</span>
       {#if camera.hardware}<span>· {camera.hardware}</span>{/if}

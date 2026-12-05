@@ -87,6 +87,7 @@ export class Runtime {
       this.followBridge(bridge);
     }
     await this.sync();
+    await this.refreshAddressRecovery();
     const { inventoryIntervalSeconds } = await this.settings();
     this.scheduleInventory({ seconds: inventoryIntervalSeconds });
     this.pollInventory();
@@ -219,17 +220,44 @@ export class Runtime {
             return created;
           });
         }
+        if (hardware) {
+          const label = information({state:bridge.state(publicId)}).name;
+          if (row.last_route !== publicId || (label && row.last_display_name !== label)) {
+            await this.sql.query('UPDATE cameras SET last_route=$1,last_display_name=COALESCE($2,last_display_name) WHERE id=$3 AND remote_id=$4',
+              publicId,label ?? null,row.id,remote);
+          }
+        }
         this.historyKeys.set(key,row.history_key ?? row.remote_id);
       }
     }
   }
 
+  private recoveryUpdates = Promise.resolve();
+  refreshAddressRecovery() {
+    const update = this.recoveryUpdates.then(() => this.sendAddressRecovery());
+    this.recoveryUpdates = update.catch(() => {});
+    return update;
+  }
+
+  private async sendAddressRecovery() {
+    const [defaults, cameras] = await Promise.all([
+      this.sql.query<{seconds:number}>('SELECT address_recovery_seconds AS seconds FROM instance_settings WHERE id=1'),
+      this.sql.query<CameraRef>('SELECT * FROM cameras WHERE address_recovery_seconds IS NOT NULL')
+    ]);
+    await Promise.all([...this.bridges.values()].map(bridge => bridge.setAddressRecovery({
+      defaultSeconds:defaults[0].seconds,
+      cameras:Object.fromEntries(cameras.filter(camera => camera.bridge_id === bridge.config.id && camera.hardware_source)
+        .map(camera => [camera.verified_uid ?? camera.remote_id,camera.address_recovery_seconds!]))
+    })));
+  }
+
   async settings() {
-    const [row] = await this.sql.query<{ appearance: string; inventory_interval_seconds: number }>(
-      'SELECT appearance,inventory_interval_seconds FROM instance_settings WHERE id=1'
+    const [row] = await this.sql.query<{ appearance: string; inventory_interval_seconds: number; address_recovery_seconds: number }>(
+      'SELECT appearance,address_recovery_seconds,inventory_interval_seconds FROM instance_settings WHERE id=1'
     );
     return {
       appearanceDefaults: { ...defaultAppearance, ...appearanceOverrides(JSON.parse(row.appearance)) },
+      addressRecoverySeconds: row.address_recovery_seconds,
       inventoryIntervalSeconds: row.inventory_interval_seconds
     };
   }
@@ -290,7 +318,7 @@ export class Runtime {
 
   ready() {
     const updates = this.inventoryUpdates;
-    this.checking ??= this.syncConnections().then(() => Promise.all([
+    this.checking ??= this.syncConnections().then(() => this.refreshAddressRecovery()).then(() => Promise.all([
       this.sql.query<{ inventory_interval_seconds: number }>('SELECT inventory_interval_seconds FROM instance_settings WHERE id=1')
         .then(([row]) => {
           if (row && this.inventoryUpdates === updates) this.scheduleInventory({ seconds: row.inventory_interval_seconds });
@@ -339,8 +367,10 @@ export class Runtime {
     return rows.flatMap(row => {
       const bridge = this.bridges.get(row.bridge_id);
       const remote = bridge?.remoteId(row.remote_id);
-      const pending = !remote && bridge?.pendingCamera(row.remote_id);
-      return bridge && (remote || pending) && row.permissions.includes('view') ? [{ row, bridge, remote, pending }] : [];
+      const pending = !remote && !bridge?.reportedOffline(row.last_route,row.remote_id) && bridge?.pendingCamera(row.remote_id);
+      const offline = !remote && !pending && Boolean(row.hardware_source && bridge?.offlineRoute(row.last_route,row.remote_id));
+      const disconnected = !remote && Boolean(row.hardware_source && bridge?.inventoryUnavailable);
+      return bridge && (remote || pending || offline || disconnected) && row.permissions.includes('view') ? [{ row, bridge, remote, pending, offline }] : [];
     }).sort((a, b) => (ranks.get(a.row.id) ?? order.length) - (ranks.get(b.row.id) ?? order.length));
   }
 
@@ -369,12 +399,14 @@ export class Runtime {
       ids.push(alias.id);
       previous.set(alias.camera_id,ids);
     }
-    return rows.map(({ row, bridge, remote, pending }) => {
+    const [defaults] = await this.sql.query<{seconds:number}>('SELECT address_recovery_seconds AS seconds FROM instance_settings WHERE id=1');
+    return rows.map(({ row, bridge, remote, pending, offline }) => {
       const info = information({ state: remote ? bridge.state(remote) : new Map(), camera: row, serial: remote ? bridge.hardware(remote)?.serial : undefined });
       return {
-        id: row.id, previousIds: previous.get(row.id), ...info, name: pending ? pending.name : info.name,
+        id: row.id, previousIds: previous.get(row.id), ...info, name: info.name ?? row.last_display_name ?? (pending ? pending.name : undefined),
+        addressRecoveryConfigurable: Boolean(row.hardware_source), addressRecoveryDefaultSeconds: defaults.seconds, addressRecoverySeconds: row.address_recovery_seconds,
         identityPending: Boolean(pending),
-        availability: remote ? available({ bridge, remote }) : { stale: true, online: undefined, updatedAt: undefined },
+        availability: remote ? available({ bridge, remote }) : { stale: !offline, online: offline ? false : undefined, updatedAt: undefined, addressRoute: undefined },
         previewIntervalMs: row.preview_interval_ms, previewPush: Boolean(remote && bridge.previewPush(remote)), refreshOnAlert: row.preview_refresh_on_alert,
         capabilities: capabilities({ bridge, remote: remote ?? '', grant: new Set(remote ? row.permissions : []), proxy: Boolean(remote && row.rtsp_proxy) })
       };

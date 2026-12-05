@@ -24,6 +24,7 @@ export type AdminData = {
   externalTypes: import('../../shared/sign-in.js').ExternalType[];
   oidcGroups?: import('../../shared/sign-in.js').GroupPolicy & { fromConfig: boolean };
   appearanceDefaults: Appearance;
+  addressRecoverySeconds: number;
   inventoryIntervalSeconds: number;
 };
 
