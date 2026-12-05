@@ -40,8 +40,10 @@
   type EnrollmentProgress = { status: string; cameraId?: string; rtsp?:string };
   let progress = $state<EnrollmentProgress>();
   const verified = $derived(validIdentifiers({ uid, serial }));
+  const validInitialPassword = $derived(/^[ -~]{8,31}$/.test(initialPassword));
+  const showPasswordHint = $derived(!!initialPassword && !validInitialPassword);
   const canStart = $derived(setupByAddress
-    ? firstPasswordByAddress && verified && !!uid && !!address.trim() && /^[ -~]{8,31}$/.test(initialPassword)
+    ? firstPasswordByAddress && verified && !!uid && !!address.trim() && validInitialPassword
       && (port === undefined || Number.isInteger(port) && port >= 1 && port <= 65535)
     : useAddress ? labelMatches : verified && !!target && (method !== 'initialize' || !!uid));
   const setUid = (value: string) => { uid = value; wifiUidError = false; confirmed = false; if (!scanOn) scanHint = ''; };
@@ -153,8 +155,8 @@
   const loadTargets = async () => {
     resetLookup();
     initialPassword = ''; firstPasswordByAddress = false;
-    if (method === 'setup') method = 'initialize';
-    canEnableRtsp = false; enableRtsp = method === 'initialize';
+    method = 'initialize';
+    canEnableRtsp = false; enableRtsp = true;
     addressLookup = false; namedTarget = false; address = ''; port = undefined;
     targets = []; target = ''; targetsLoaded = false; confirmed = false; failure = '';
     const generation = ++targetGeneration;
@@ -164,7 +166,6 @@
       if (generation === targetGeneration) {
         canEnableRtsp = data.enableRtsp === true;
         firstPasswordByAddress = data.firstPasswordByAddress === true;
-        if (firstPasswordByAddress && method === 'initialize') { method = 'setup'; enableRtsp = false; }
         addressLookup = data.addressLookup === true;
         targets = data.targets;
         target = targets.length === 1 ? targets[0] : '';
@@ -273,8 +274,8 @@
           options={targets.map(item => ({ value: item, label: item }))} />
       {/if}
       <label>{t('enrollment-method')}<select bind:value={method} onchange={() => { initialPassword = ''; enableRtsp = method === 'initialize'; resetLookup(); }}>
-        {#if firstPasswordByAddress}<option value="setup">{t('enrollment-first-by-address')}</option>{/if}
         <option value="initialize">{t(firstPasswordByAddress ? 'enrollment-use-configured-first' : 'enrollment-init')}</option>
+        {#if firstPasswordByAddress}<option value="setup">{t('enrollment-first-by-address')}</option>{/if}
         <option value="import">{t('enrollment-import')}</option>
       </select></label>
     </div>
@@ -282,9 +283,12 @@
       <div class="form-grid">
         <label>{t('enrollment-address')}<input bind:value={address} oninput={resetLookup} autocomplete="off" required /></label>
         <label>{t('enrollment-port')}<input type="number" min="1" max="65535" bind:value={port} oninput={resetLookup} placeholder="9000" /></label>
-        <label>{t('enrollment-new-admin-password')}<input type="password" bind:value={initialPassword} oninput={() => confirmed = false} autocomplete="new-password" minlength="8" maxlength="31" required /></label>
+        <label>{t('enrollment-new-admin-password')}<input type="password" bind:value={initialPassword} oninput={() => confirmed = false} autocomplete="new-password" minlength="8" maxlength="31" required
+          aria-invalid={showPasswordHint} aria-describedby={showPasswordHint ? 'enrollment-password-hint' : undefined} /></label>
       </div>
-      <p class="muted">{t('enrollment-first-by-address-help')}</p>
+      {#if showPasswordHint}
+        <p id="enrollment-password-hint" class="error">{t('enrollment-first-by-address-help')}</p>
+      {/if}
     {:else if useAddress}
       <form class="stack" onsubmit={event => { event.preventDefault(); void identifyCamera(); }}>
         <div class="form-grid">
