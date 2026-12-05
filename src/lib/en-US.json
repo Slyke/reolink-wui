@@ -446,7 +446,7 @@
   "reolink-wui-enrollment-switch": "Resume with private credential import",
   "reolink-wui-enrollment-status-waiting": "Waiting for verified camera access.",
   "reolink-wui-enrollment-status-identity-mismatch": "The camera did not report the requested identifier. Check the printed label and private target.",
-  "reolink-wui-enrollment-status-local-setup-required": "The bridge could not set the first password. Check the camera address and supported firmware. If the admin password is already set, verify the existing bridge credential.",
+  "reolink-wui-enrollment-status-local-setup-required": "The bridge could not set the first password. Check the camera address and factory admin account. If you already set the admin password, choose Use an existing password.",
   "reolink-wui-enrollment-status-recovery-required": "Neither credential could be verified. Ask the bridge operator to reconcile the private credential store before any further write.",
   "reolink-wui-enrollment-status-previous-credential-valid": "The previous credential still works. Review the camera state before starting a new rotation.",
   "reolink-wui-enrollment-status-restart-required": "The credential was verified. Restart the private bridge to activate it.",
