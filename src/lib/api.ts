@@ -88,7 +88,9 @@ export const errorFeedback = (error: unknown): CallResult => error instanceof Ui
   : { status: 'failed', detail: t('error-INTERNAL') };
 
 export function outcomeFeedback(value: Outcome, detail?: string): CallResult {
-  const explanation = value.reason ? t('error-' + value.reason)
+  const explanation = value.reason === 'CAMERA_ACCOUNT_REJECTED' && value.cameraStatus !== undefined
+    ? t('camera-account-device-rejected', { code: value.cameraStatus })
+    : value.reason ? t('error-' + value.reason)
     : value.outcome === 'unverified' || value.outcome === 'unknown' ? t('feedback-detail-' + value.outcome) : undefined;
   const status = value.outcome === 'unverified' && value.reason === 'STORAGE_FORMAT_ACCEPTED'
     ? 'acknowledged' : value.outcome;

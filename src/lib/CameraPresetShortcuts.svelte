@@ -45,14 +45,66 @@
     } catch (err) { if (!disposed) onnotice(errorFeedback(err), true); }
     finally { if (!disposed) active = undefined; }
   };
-  onDestroy(()=>{disposed = true; onnotice('', false);});
+  const hintPrefix = $props.id();
+  let hint = $state<number>();
+  let touch: { slot: number; pointer: number; x: number; y: number } | undefined;
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
+  let suppressClick: number | undefined;
+
+  function finishTouch() {
+    clearTimeout(holdTimer);
+    if (touch) hint = undefined;
+    touch = undefined;
+  }
+  function beginPress(event: PointerEvent, slot: number) {
+    if (!event.isPrimary || event.button !== 0) return;
+    finishTouch();
+    suppressClick = undefined;
+    if (event.pointerType === 'mouse') return;
+    hint = undefined;
+    touch = { slot, pointer: event.pointerId, x: event.clientX, y: event.clientY };
+    holdTimer = setTimeout(() => { hint = slot; suppressClick = slot; }, 450);
+  }
+  function movePress(event: PointerEvent) {
+    if (!touch || touch.pointer !== event.pointerId) return;
+    if (Math.hypot(event.clientX - touch.x, event.clientY - touch.y) > 10) {
+      suppressClick = touch.slot;
+      finishTouch();
+    }
+  }
+  function releasePress(event: PointerEvent) {
+    if (touch?.pointer === event.pointerId) finishTouch();
+  }
+  function activate(event: MouseEvent, slot: number) {
+    if (suppressClick === slot && event.detail !== 0) {
+      suppressClick = undefined;
+      return;
+    }
+    hint = undefined;
+    void capture(slot);
+  }
+  onDestroy(()=>{ clearTimeout(holdTimer); disposed = true; onnotice('', false); });
 </script>
+
+<svelte:window onkeydown={e => { if (e.key === 'Escape') hint = undefined; }} />
 
 {#if slots.length}
   <div class="preset-keys" class:full={slots.length === maxShortcuts} role="group" aria-label={t('preset-shortcuts')}>
     {#each slots as slot (slot.id)}
-      {@const label = t('preset-photo-at',{id:slot.id,name:slot.name ?? String(slot.id)})}
-      <button type="button" disabled={!online || active !== undefined} aria-label={label} title={label} onclick={()=>capture(slot.id)}>{slot.id}</button>
+      {@const name = slot.name?.trim() || String(slot.id)}
+      {@const hintId = hintPrefix + '-' + slot.id}
+      <span class="preset-key">
+        <button type="button" disabled={!online || active !== undefined} aria-label={t('preset-photo-at',{id:slot.id,name})}
+          aria-describedby={hint === slot.id ? hintId : undefined}
+          onpointerenter={e => { if (e.pointerType === 'mouse') hint = slot.id; }}
+          onpointerleave={e => { if (e.pointerType === 'mouse' && hint === slot.id) hint = undefined; }}
+          onfocus={e => { if (e.currentTarget.matches(':focus-visible')) hint = slot.id; }}
+          onblur={() => { if (hint === slot.id) hint = undefined; }}
+          onpointerdown={e => beginPress(e,slot.id)} onpointermove={movePress} onpointerup={releasePress} onpointercancel={releasePress}
+          oncontextmenu={e => { if (touch?.slot === slot.id || suppressClick === slot.id) e.preventDefault(); }}
+          onclick={e => activate(e,slot.id)}>{slot.id}</button>
+        {#if hint === slot.id}<span id={hintId} class="preset-hint" role="tooltip">{name}</span>{/if}
+      </span>
     {/each}
   </div>
 {/if}

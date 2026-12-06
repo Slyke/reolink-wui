@@ -34,7 +34,12 @@ const states = [
 const shape = ({ response, body }: { response: Response; body: unknown }) => {
   const raw = record(body);
   const status = typeof raw.status === 'string' && states.includes(raw.status) ? raw.status : undefined;
-  if (!response.ok && raw.errorKey === 'API_CAMERA_ACCOUNT_REJECTED') throw new Failure('CAMERA_ACCOUNT_REJECTED', 422);
+  const bridgeCorrelationId = typeof raw.correlation_id === 'string' && correlationPattern.test(raw.correlation_id) ? raw.correlation_id : undefined;
+  if (!response.ok && raw.errorKey === 'API_CAMERA_ACCOUNT_REJECTED') {
+    const code = raw.cameraStatus;
+    const cameraStatus = typeof code === 'number' && Number.isInteger(code) && code >= 0 && code <= 65535 ? code : undefined;
+    throw new Failure('CAMERA_ACCOUNT_REJECTED', 422, undefined, { bridgeCorrelationId, cameraStatus });
+  }
   if (response.status === 405) throw new Failure('UNSUPPORTED', 422);
   if (!status && !response.ok) throw new Failure(
     response.status === 404 ? 'ENROLLMENT_MISSING' : (response.status === 422 ? 'UNSUPPORTED' : 'OUTCOME_UNKNOWN'),
@@ -45,7 +50,7 @@ const shape = ({ response, body }: { response: Response; body: unknown }) => {
     status: status ?? 'waiting',
     rtsp: typeof raw.rtsp === 'string' && ['enabled','unsupported','failed','unverified'].includes(raw.rtsp) ? raw.rtsp : undefined,
     remote: typeof raw.camera_id === 'string' && segment.test(raw.camera_id) ? raw.camera_id : undefined,
-    bridgeCorrelationId: typeof raw.correlation_id === 'string' && correlationPattern.test(raw.correlation_id) ? raw.correlation_id : undefined
+    bridgeCorrelationId
   };
 };
 

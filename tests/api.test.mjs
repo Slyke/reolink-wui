@@ -1531,6 +1531,8 @@ test('SD recordings enforce camera grants, serve byte ranges and verify image-se
   assert.deepEqual(after.find(u=>u.username===add.username),{username:add.username,administrator:false,bridgeLogin:false});
   const rejected=await manage({...remove,operationId:uuid(),username:'admin'});
   assert.equal(rejected.json().reason,'CAMERA_ACCOUNT_REJECTED');
+  assert.equal(rejected.json().cameraStatus,405);
+  assert.equal(rejected.json().bridgeCorrelationId,'259dc5ef-284a-40f0-93d2-91e0c435f379');
   assert.equal((await manage(remove)).json().data.status,'verified');
   assert.deepEqual((await incoming({path:root+'/users',headers:privileged})).json().users,listed.users);
   const operations=await runtime.sql.query('SELECT * FROM operations WHERE id=$1',add.operationId);

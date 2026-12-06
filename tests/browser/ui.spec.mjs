@@ -512,6 +512,9 @@ for (const mode of ['browser','proxy']) {
       const detailsToggle = presetDetails.locator(':scope > summary');
       await expect(detailsToggle).toHaveText('Presets and status');
       await expect(presetDetails).toHaveJSProperty('open',false);
+      const closedHeader = await detailsToggle.evaluate(el=>({
+        background:getComputedStyle(el).backgroundColor,chevron:getComputedStyle(el,'::after').transform
+      }));
       await expect(modalPtz.getByLabel('Presets',{exact:true})).toBeVisible();
       await expect(modalPtz.getByRole('button',{name:'Recall preset'})).toBeVisible();
       await expect(presetDetails.locator('.ptz-position')).toBeHidden();
@@ -521,6 +524,11 @@ for (const mode of ['browser','proxy']) {
       await detailsToggle.focus();
       await page.keyboard.press('Enter');
       await expect(presetDetails.locator('.ptz-position')).toBeVisible();
+      const openHeader = await detailsToggle.evaluate(el=>({
+        background:getComputedStyle(el).backgroundColor,chevron:getComputedStyle(el,'::after').transform
+      }));
+      expect(openHeader.background).not.toBe(closedHeader.background);
+      expect(openHeader.chevron).not.toBe(closedHeader.chevron);
       await expect(modalPtz).toContainText(/Position · 12, 5, 8 · (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?!\s*[ap]m)/i);
       const pan = modalPtz.getByRole('button',{name:'Pan left'});
       const ptzRequest = op => page.waitForRequest(req => req.url().endsWith('/ptz') && req.postDataJSON()?.action.op === op);
@@ -1463,9 +1471,35 @@ for (const mode of ['browser','proxy']) {
         }
       }
       await page.setViewportSize(presetViewport);
-      bridge.setPresetList([[2,'Default']]);
+      bridge.setPresetList([[2,'Door']]);
       await presetsChanged();
-      await expect(presetKeys.getByRole('button')).toHaveText(['2']);
+      const presetKey=presetKeys.getByRole('button',{name:/Go to preset 2/});
+      const hint=presetKeys.getByRole('tooltip');
+      await expect(presetKey).toHaveText('2');
+      await presetKey.hover();
+      await expect(hint).toHaveText('Door');
+      await expect(hint).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(hint).toBeHidden();
+      await page.mouse.move(0,0);
+      const touch=await page.context().newCDPSession(page);
+      const point=await presetKey.boundingBox();
+      let holdRequests=0;
+      const countMove=req=>{if(req.url().endsWith('/ptz/preset-snapshot'))holdRequests++;};
+      page.on('request',countMove);
+      try {
+        await touch.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+        await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:point.x+point.width/2,y:point.y+point.height/2}]});
+        await expect(hint).toBeVisible();
+        await expect(hint).toHaveText('Door');
+        await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+        await expect(hint).toBeHidden();
+        expect(holdRequests).toBe(0);
+      } finally {
+        page.off('request',countMove);
+        await touch.send('Emulation.setTouchEmulationEnabled',{enabled:false});
+        await touch.detach();
+      }
       const previewImage = presetTile.locator('.preview-viewport img');
       const beforePresetFrame = await previewImage.getAttribute('src');
       const beforeTileHeight = (await presetTile.boundingBox()).height;

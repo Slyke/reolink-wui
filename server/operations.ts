@@ -70,7 +70,9 @@ export class Operations {
       result = await execute();
     } catch (error) {
       const known = error instanceof Failure && error.outcome !== 'unknown';
-      result = { outcome: known ? 'rejected' : 'unknown', reason: known ? error.key : 'OUTCOME_UNKNOWN' };
+      result = { outcome: known ? 'rejected' : 'unknown', reason: known ? error.key : 'OUTCOME_UNKNOWN',
+        bridgeCorrelationId: error instanceof Failure ? error.details?.bridgeCorrelationId : undefined,
+        cameraStatus: error instanceof Failure ? error.details?.cameraStatus : undefined };
     }
     if (result.outcome === 'rejected' || result.outcome === 'unknown' || result.outcome === 'unverified') {
       const key = { rejected:'OPERATION_REJECTED', unknown:'OPERATION_UNKNOWN', unverified:'OPERATION_UNVERIFIED' } as const;

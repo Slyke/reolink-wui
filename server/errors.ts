@@ -27,7 +27,7 @@ export class Failure extends Error {
     public key: keyof typeof codes,
     public status: number,
     public outcome?: string,
-    public details?: { upstreamStatus?: number; bridgeCorrelationId?: string; playbackReason?: string }
+    public details?: { upstreamStatus?: number; bridgeCorrelationId?: string; cameraStatus?: number; playbackReason?: string }
   ) {
     super(key);
   }

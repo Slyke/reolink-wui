@@ -604,7 +604,7 @@ export const fixtureBridge = async ({ previewCameras = [], capture = false, webs
       const index = users.findIndex(u=>u.username.toLowerCase() === data.username.toLowerCase());
       if (!manageAccounts || !data.confirmation || data.uid !== 'FIXTUREUID' ||
         (data.action === 'add' ? index >= 0 : index < 0 || users[index].bridge_login || data.action !== 'remove')) {
-        res.statusCode=422; return res.end(JSON.stringify({errorKey:'API_CAMERA_ACCOUNT_REJECTED'}));
+        res.statusCode=422; return res.end(JSON.stringify({errorKey:'API_CAMERA_ACCOUNT_REJECTED',cameraStatus:405,correlation_id:'259dc5ef-284a-40f0-93d2-91e0c435f379'}));
       }
       if (data.action === 'add') users.push({username:data.username,administrator:data.role==='administrator',bridge_login:false});
       else users.splice(index,1);

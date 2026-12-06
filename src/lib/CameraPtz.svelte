@@ -288,7 +288,7 @@
           <button disabled={!online || busy || recovering || zoom === undefined} onclick={() => action({op:'set_zoom',position:zoom})}>{t('set-zoom')}</button>
         </div>
       {/if}
-      <details class="ptz-details">
+      <details class="ptz-details settings-disclosure">
         <summary>{t('presets-and-status')}</summary>
         <div class="stack">
           {#if ptz.read && ptz.write && ptz.presets}
