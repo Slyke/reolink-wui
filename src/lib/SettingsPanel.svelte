@@ -12,7 +12,7 @@
   type Values = {
     time_lapse?: TimeLapse;
     image?: { hflip?: boolean; vflip?: boolean; rotation?: number };
-    spotlight?: { enabled?: boolean; brightness?: number };
+    spotlight?: { enabled?: boolean; brightness?: number; mode?: number; held?: boolean; temporary_until?: string | null };
     leds?: { status_led?: boolean; ir_mode?: 'auto' | 'off' };
     motion_detection?: { enabled?: boolean; sensitivity?: number };
   } & Partial<Record<`ai_${AiClass}`, { sensitivity?: number; delay_seconds?: number }>>;
@@ -38,6 +38,15 @@
   let inFlight: Promise<void> | undefined;
 
   const lights = $derived(values.spotlight?.spotlight);
+  let temporaryActive = $state(false);
+  $effect(() => {
+    const remaining = Date.parse(lights?.temporary_until ?? '') - Date.now();
+    temporaryActive = remaining > 0;
+    if (remaining > 0) {
+      const timer = setTimeout(() => { temporaryActive = false; }, remaining);
+      return () => clearTimeout(timer);
+    }
+  });
   const leds = $derived(values.leds?.leds);
   const motion = $derived(values.motion?.motion_detection);
   const ai = $derived(selectedClass ? values.ai?.[`ai_${selectedClass}`] : undefined);
@@ -161,12 +170,43 @@
             <p class="muted">{t('camera-setting-' + caps.unavailable)}</p>
           {:else if group === 'spotlight'}
             {#if lights?.enabled !== undefined}<p class="muted">{t(lights.enabled ? 'on' : 'off')}</p>{/if}
+            {#if caps?.hold || (Array.isArray(caps?.modes) && caps.modes.length)}
+              <fieldset class="stack">
+                <legend>{t('spotlight-automatic')}</legend>
+                {#if lights?.mode !== undefined && lights.mode !== 0 && lights.mode !== 1}
+                  <span>{t('spotlight-current-mode', { mode: String(lights.mode) })}</span>
+                {/if}
+                <div class="row">
+                  {#if caps.hold}
+                    <button type="button" aria-pressed={lights?.held === true} disabled={disabled || !caps.write}
+                      onclick={() => change({ group, fields: { setting: 'spotlight_hold' } })}>{t('spotlight-stay-on')}</button>
+                  {/if}
+                  {#each (Array.isArray(caps.modes) ? caps.modes : []) as mode (mode)}
+                    {@const selected = !temporaryActive && !lights?.held && lights?.mode === (mode === 'off' ? 0 : 1)}
+                    <button type="button" aria-pressed={selected} disabled={disabled || !caps.write}
+                      onclick={() => change({ group, fields: { setting: 'spotlight_mode', mode } })}>
+                      {t(mode === 'off' ? 'spotlight-always-off' : 'spotlight-motion-night')}
+                    </button>
+                  {/each}
+                </div>
+              </fieldset>
+            {/if}
             {#if caps?.write && caps.manual}
-              <label>{t('seconds')}<input type="number" min="1" max="180" bind:value={lightDuration} /></label>
-              <div class="row">
-                <button disabled={disabled} onclick={() => change({ group, fields: { setting: 'spotlight', enabled: true, duration_seconds: lightDuration } })}>{t('turn-on')}</button>
-                <button disabled={disabled} onclick={() => change({ group, fields: { setting: 'spotlight', enabled: false } })}>{t('turn-off')}</button>
-              </div>
+              <form class="stack" onsubmit={event => {
+                event.preventDefault();
+                void change({ group, fields: { setting: 'spotlight', enabled: true, duration_seconds: lightDuration } });
+              }}>
+                <label>{t('spotlight-duration')}<input type="number" min="1" max="180" step="1" required bind:value={lightDuration} /></label>
+                <div class="row">
+                  <button disabled={disabled} aria-pressed={temporaryActive}>{t('spotlight-temporary')}</button>
+                  {#if !Array.isArray(caps.modes) || !caps.modes.includes('off')}
+                    <button type="button" disabled={disabled} onclick={() => change({ group, fields: { setting: 'spotlight', enabled: false } })}>{t('turn-off')}</button>
+                  {/if}
+                </div>
+              </form>
+            {/if}
+            {#if temporaryActive && lights?.temporary_until}
+              <p role="status">{t('spotlight-until', { time: new Date(lights.temporary_until).toLocaleTimeString() })}</p>
             {/if}
             {#if caps?.write && caps.brightness && bounds}
               <form class="stack" onsubmit={event => {

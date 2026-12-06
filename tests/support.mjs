@@ -73,7 +73,7 @@ const caps = {
     leds: { status_led: true, ir_led: true }, motion_detection: { enabled:true, sensitivity:true },
     image: {hflip:true,vflip:true,rotation:true},
     recording_schedule:{enabled:true,kinds:['continuous','motion']}, time_lapse:{configure:true,overwrite:true},
-    spotlight: { manual:true, brightness:true, brightness_min:0, brightness_max:100 },
+    spotlight: { manual:true, hold:true, brightness:true, brightness_min:0, brightness_max:100, modes:['off','motion'] },
     ai_person: { sensitivity:true, delay_seconds:true }, ai_pet: { sensitivity:true, delay_seconds:true }
   } },
   ptz: { discovery: 'detected', supported:true, pan:true, tilt:true, presets:true, save_presets:true, delete_presets:true, duration_ms:{min:50,max:3000}, speed_range:{min:1,max:64}, zoom_range:{min:0,max:27} }
@@ -146,6 +146,7 @@ export const fixtureBridge = async ({ previewCameras = [], capture = false, webs
   let presetPan = 12;
   const presetPans = new Map([[2,22]]);
   let brightness = 5;
+  let spotlightMode = 1, held = false, temporaryUntil = null;
   const schedule = {enabled:true,schedules:{continuous:'0'.repeat(168),motion:'1'.repeat(168)}};
   const lapse = {enabled:false,configured:false,interval_seconds:10,format:'mp4',stream:'main',overwrite:false};
   const networks = new Map();
@@ -206,7 +207,7 @@ export const fixtureBridge = async ({ previewCameras = [], capture = false, webs
     { camera_id, topic: 'availability', payload: { online: true, updated_at: new Date().toISOString() } },
     { camera_id, topic: 'state/settings', payload: {
       leds: { status_led: led, ir_mode: 'auto' }, motion_detection: { enabled: motion, sensitivity },
-      spotlight: { brightness }, image:orientation, recording_schedule:schedule, time_lapse:lapse, ...ai
+      spotlight: { brightness, mode:spotlightMode, held, temporary_until:temporaryUntil }, image:orientation, recording_schedule:schedule, time_lapse:lapse, ...ai
     } },
     { camera_id, topic: 'rules', payload: { baichuan: [{ id: 'rule-1', enabled:true, type:'motion', parameters:{password:token} }] } }
   ].map(item => identities[camera_id] ? { ...item, payload: { ...item.payload, stable_id: identities[camera_id] } } : item));
@@ -220,6 +221,9 @@ export const fixtureBridge = async ({ previewCameras = [], capture = false, webs
       if (command.action === 'counterclockwise') orientation.rotation = (orientation.rotation+270)%360;
       writes++;
     }
+    if (command.setting === 'spotlight_mode') { spotlightMode = command.mode === 'off' ? 0 : 1; held = false; temporaryUntil = null; writes++; }
+    if (command.setting === 'spotlight_hold') { held = true; temporaryUntil = null; writes++; }
+    if (command.setting === 'spotlight') { held = false; temporaryUntil = command.enabled ? new Date(Date.now()+command.duration_seconds*1000).toISOString() : null; writes++; }
     if (command.setting === 'status_led') { led = command.enabled; writes++; }
     if (command.setting === 'motion_detection') {
       motion = command.enabled ?? motion;
@@ -255,7 +259,8 @@ export const fixtureBridge = async ({ previewCameras = [], capture = false, webs
       writes++;
     }
     const state = {
-      time_lapse:lapse, recording_schedule:schedule,
+      spotlight_mode: { mode:spotlightMode, held, temporary_until:temporaryUntil }, spotlight_hold: {held,temporary_until:temporaryUntil},
+      spotlight: {held,temporary_until:temporaryUntil}, time_lapse:lapse, recording_schedule:schedule,
       image_orientation: orientation,
       motion_detection: { enabled:motion, sensitivity },
       ai_detection: ai['ai_' + command.class]
@@ -704,7 +709,7 @@ export const fixtureBridge = async ({ previewCameras = [], capture = false, webs
       return res.end(recordedMp4.subarray(start,end+1));
     }
     if (req.url.endsWith('/settings/motion')) return res.end(JSON.stringify({ values:{ motion_detection:{enabled:motion,sensitivity} } }));
-    if (req.url.endsWith('/settings/spotlight')) return res.end(JSON.stringify({ values:{ spotlight:{brightness} } }));
+    if (req.url.endsWith('/settings/spotlight')) return res.end(JSON.stringify({ values:{ spotlight:{brightness,mode:spotlightMode,held,temporary_until:temporaryUntil} } }));
     const preview = /^\/api\/cameras\/([^/]+)\/preview(\?refresh=true)?$/.exec(req.url);
     if (preview && previewCameras.includes(preview[1])) {
       const etag = '"' + createHash('sha256').update(previewJpeg).digest('hex') + '"';

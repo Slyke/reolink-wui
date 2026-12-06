@@ -29,6 +29,8 @@ const schedulePatch = object({ kind: z.enum(recordingKinds), enable_hours: hourL
 export const settingSchema = z.discriminatedUnion('setting', [
   object({ setting: z.literal('spotlight'), enabled: z.boolean(), duration_seconds: int(1, 180).optional() }),
   object({ setting: z.literal('spotlight_brightness'), brightness: int(0, 100) }),
+  object({ setting: z.literal('spotlight_mode'), mode: z.enum(['off', 'motion']) }),
+  object({ setting: z.literal('spotlight_hold') }),
   object({ setting: z.literal('status_led'), enabled: z.boolean() }),
   object({ setting: z.literal('ir_led'), mode: z.enum(['auto', 'off']) }),
   object({ setting: z.literal('motion_detection'), enabled: z.boolean().optional(), sensitivity: int(1, 50).optional() })
@@ -44,7 +46,7 @@ export const settingSchema = z.discriminatedUnion('setting', [
 ]);
 
 export const groupFor = (setting: z.infer<typeof settingSchema>['setting']): SettingsGroup => {
-  if (setting === 'spotlight' || setting === 'spotlight_brightness') return 'spotlight';
+  if (setting === 'spotlight' || setting === 'spotlight_brightness' || setting === 'spotlight_mode' || setting === 'spotlight_hold') return 'spotlight';
   if (setting === 'status_led' || setting === 'ir_led') return 'leds';
   if (setting === 'motion_detection') return 'motion';
   if (setting === 'time_lapse' || setting === 'recording_schedule') return setting;
@@ -119,7 +121,8 @@ export const rules = ({ raw }: { raw: Envelope }) => Object.entries(raw)
 
 const sanitizeGroup = ({ raw, group }: { raw: Envelope; group: SettingsGroup }) => {
   if (group === 'spotlight') return {
-    enabled: bool(raw.enabled), brightness: num(raw.brightness),
+    enabled: bool(raw.enabled), brightness: num(raw.brightness), mode: num(raw.mode),
+    held: bool(raw.held), temporary_until: raw.temporary_until === null ? null : date(raw.temporary_until),
     brightness_min: num(raw.brightness_min), brightness_max: num(raw.brightness_max)
   };
   if (group === 'leds') return { status_led: bool(raw.status_led), ir_mode: ['auto', 'off'].includes(String(raw.ir_mode)) ? raw.ir_mode : undefined };
@@ -181,8 +184,9 @@ export const capabilities = ({ bridge, remote, grant, proxy = false }: {
       };
     }
   };
-  group('spotlight', {
-    manual: bool(light.manual), brightness: bool(light.brightness),
+  if (Object.keys(light).length) group('spotlight', {
+    manual: bool(light.manual), hold: bool(light.hold), brightness: bool(light.brightness),
+    modes: Array.isArray(light.modes) ? light.modes.filter(mode => mode === 'off' || mode === 'motion') : [],
     range: range({ min: light.brightness_min, max: light.brightness_max })
   });
   const schedule = record(ctrls.recording_schedule);
@@ -317,6 +321,8 @@ export const validateSetting = ({ value, settings }: {
   if (group) {
     switch (value.setting) {
       case 'spotlight': if (group.manual === true) return; break;
+      case 'spotlight_hold': if (group.hold === true) return; break;
+      case 'spotlight_mode': if (Array.isArray(group.modes) && group.modes.includes(value.mode)) return; break;
       case 'spotlight_brightness': if (group.brightness && allowedRange({ value: value.brightness, bounds: group.range as ReturnType<typeof range> })) return; break;
       case 'recording_schedule':
         if (group.enabled && (!value.schedule || (Array.isArray(group.kinds) && group.kinds.includes(value.schedule.kind)))) return;

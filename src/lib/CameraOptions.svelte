@@ -62,7 +62,7 @@
         {@const view=views[section]}
         {#if view && Object.keys(view.fields).length}
           <form class="stack device-options" onsubmit={e=>{e.preventDefault();void save(section);}}>
-            {#if groups.length>1}<h4>{t('device-group-'+section)}</h4>{/if}
+            {#if groups.length>1 && section!=='threshold'}<h4>{t('device-group-'+section)}</h4>{/if}
             {#if section==='privacy' && view.privacyZones!==undefined}<p class="muted">{view.privacyZones?t('device-privacy-count',{count:String(view.privacyZones)}):t('device-privacy-empty')}</p>{/if}
             {#if ['email','push','siren'].includes(section)}<p class="muted">{t('device-help-'+section)}</p>{/if}
             <div class="form-grid">

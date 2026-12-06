@@ -510,6 +510,8 @@ Content-Type: image/png
 
 Without `fresh=true` this returns cached values and `fresh: false`. Fresh reads go to the bridge. Supported groups are `leds`, `spotlight`, `motion`, `ai`, `image`, `recording_schedule` and `time_lapse`.
 
+On cameras with a spotlight, `spotlight_hold` keeps the light on, and `spotlight` with `enabled: true` and `duration_seconds` turns it on for 1–180 seconds. `spotlight_mode` accepts the camera’s advertised `off` or `motion` values for permanent off or automatic lighting on motion at night. The spotlight settings response includes `held` and an optional `temporary_until` time. These controls use the existing spotlight read and write permissions.
+
 ```http
 GET /api/v1/cameras/11111111-1111-4111-8111-111111111111/settings/motion?fresh=true HTTP/1.1
 
