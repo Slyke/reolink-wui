@@ -153,17 +153,20 @@ The startup JSON5 file supplies database connections, default bridge endpoints, 
 
 ## Container
 
-Run `./build.sh` from the repository with Git, jq and Podman or Docker installed. Use the same image for the API and UI. Keep registry settings in a trusted `local-only/.build.env` file.
+Build the image with Git, jq and Podman or Docker. For a new checkout, copy [`.env.example`](../.env.example) to `.env` at the repository root. Set `BUILD_USERNAME` to your registry namespace and `BUILD_VERSION` to the release tag for the version in `package.json`. Set `BUILD_REGISTRY` for the primary registry and `MIRROR_DOMAIN` for an optional second registry. Authenticate the selected builder to each registry before publishing.
 
 ```bash
-BUILD_USERNAME=your-team
-BUILD_APP_NAME=reolink-wui
-BUILD_VERSION=v0.1.0
-BUILDER_BIN=podman
-# MIRROR_DOMAIN=registry.example.com
+export BUILD_VERSION=v0.1.0
+./build.sh --build-only
+./build.sh --verify-only
+./build.sh --push-only
 ```
 
-Run `./build.sh --build-only` to build an image tagged with the version and short Git hash. After testing it, use `./build.sh --push-only` from the same revision to publish the inspected image ID under the commit and version tags. The default `./build.sh` builds and publishes in one run. An optional config path and mirror hostname follow the mode. Authenticate the builder to each registry first. For local Compose use, tag the tested image as `reolink-wui:dev`.
+Use `--version TAG` to override `BUILD_VERSION` for one command. Command-line options take precedence over the shell, then the selected env file. With automatic file selection, root `.env` overrides existing settings in `local-only/.build.env`. To select another file, use `BUILD_ENV` or pass its path. Pass `-` as the path to use shell settings alone. An optional second argument overrides the mirror for that run, including an empty string to disable it.
+
+The example selects `BUILD_MODE=build-and-push`. Run `./build.sh` to use the configured mode. A checkout with no mode configured defaults to a local build. The script checks the package version and any existing release Git tag, then verifies the image’s revision and version before publishing its image ID. It publishes the release and commit-specific tags plus any space-separated `PUSH_TAGS`. The `latest` alias requires a stable release. After a failed push, the script attempts the remaining tags and returns the first error status. It removes temporary local mirror tags after each push attempt and lists the successfully published tags.
+
+The API and UI use the same image. For local Compose use, tag the tested image as `reolink-wui:dev`.
 
 The example Compose file uses a shared loopback network namespace for proxy mode and publishes only the UI to the local machine. Give the unprivileged application user access to the mounted config and SQLite directory. Compose 2.24+ accepts an optional `.env` for secret references. This directory, real configs, database dumps and generated keys are outside the image and build context.
 
