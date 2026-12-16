@@ -1035,7 +1035,7 @@ for (const mode of ['browser','proxy']) {
       await expect(rotate).toBeHidden();
 
       await page.goto(publicOrigin+'/settings/cameras?camera='+camera.id);
-      const categories=['Live view and image','Detection and alerts','Network and time','Camera accounts','Recording and storage'];
+      const categories=['Live view and image','Detection and alerts','Network and time','Camera accounts','Recording and storage','Bridge communication'];
       await expect(page.locator('details.settings-disclosure > summary > h2')).toHaveText(categories);
       const recordingCategory=page.getByRole('group',{name:'Recording and storage',exact:true});
       await expect(recordingCategory).not.toHaveAttribute('open','');
