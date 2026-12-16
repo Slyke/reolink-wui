@@ -15,7 +15,11 @@
     const height = panel.getBoundingClientRect().height;
     if (top + height > window.innerHeight - 12) top = Math.max(12,rect.top - height - 8);
   };
-  const hide = () => { if (!pinned) timer = setTimeout(() => panel.hidePopover(),150); };
+  const hide = () => {
+    // Pointer leave and blur can both fire before the same navigation.
+    clearTimeout(timer);
+    if (!pinned) timer = setTimeout(() => panel?.hidePopover(),150);
+  };
   onDestroy(() => clearTimeout(timer));
 </script>
 

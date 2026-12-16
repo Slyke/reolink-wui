@@ -134,11 +134,6 @@
   {@const accounts = caps.cameraUsers || caps.rotate}
   {@const recordings = admin || caps.recordings || caps.storageFormat || visible(['recording_schedule','time_lapse']) || caps.options.recordingAudio}
   {#key camera.id}
-    {#if admin && camera.communication}
-      <CameraCommunication {camera} {csrf} {refresh}/>
-    {:else if admin && camera.diagnostics}
-      <a class="button" href={'/settings/diagnostics?camera='+camera.id}>{t('diagnostics')}</a>
-    {/if}
     {#if !camera.availability.disabled}
     {#if live}
       <SettingsDisclosure title={t('settings-live-image')} open>
@@ -211,6 +206,11 @@
       <CameraFirmware bind:this={firmware} {base} {csrf} cameraName={camera.name??camera.id} writable={caps.firmware.write}/>
     {/if}
     {#if !(live || detection || connectivity || accounts || recordings || caps.firmware?.read)}<p class="panel muted">{t('settings-empty')}</p>{/if}
+    {/if}
+    {#if admin && camera.communication}
+      <CameraCommunication {camera} {csrf} {refresh}/>
+    {:else if admin && camera.diagnostics}
+      <a class="button" href={'/settings/diagnostics?camera='+camera.id}>{t('diagnostics')}</a>
     {/if}
   {/key}
 {/if}

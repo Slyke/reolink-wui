@@ -10,15 +10,15 @@
     { path: 'cameras', label: 'camera-settings' }
   ];
   const administration = [
-    { path: 'appearance-defaults', label: 'appearance-defaults' },
     { path: 'accounts', label: 'accounts' },
+    { path: 'enrollment', label: 'enrollment' },
     { path: 'access', label: 'grants' },
-    { path: 'events', label: 'event-history' },
-    { path: 'network', label: 'settings-network' },
     { path: 'diagnostics', label: 'diagnostics' },
+    { path: 'appearance-defaults', label: 'appearance-defaults' },
+    { path: 'network', label: 'settings-network' },
+    { path: 'events', label: 'event-history' },
     { path: 'bridges', label: 'bridges' },
-    { path: 'callbacks', label: 'callbacks' },
-    { path: 'enrollment', label: 'enrollment-nav' }
+    { path: 'callbacks', label: 'callbacks' }
   ];
 </script>
 

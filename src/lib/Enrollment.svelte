@@ -1,4 +1,5 @@
 <script lang="ts">
+  import InfoTip from './InfoTip.svelte';
   import RequestFeedback from './RequestFeedback.svelte';
   import { onDestroy, onMount, tick } from 'svelte';
   import type { IScannerControls } from '@zxing/browser';
@@ -227,8 +228,10 @@
 <svelte:window onpagehide={() => { initialPassword = ''; wipeWifi(); stopScan(); }} />
 
 <section class="panel stack">
-  <h2 class="panel-title">{t('enrollment')}</h2>
-  <p class="muted">{t('enrollment-copy')}</p>
+  <div class="field-heading panel-title">
+    <h2>{t('enrollment')}</h2>
+    <InfoTip label={t('enrollment')} text={t('enrollment-copy')}/>
+  </div>
   {#if failure}<p class="error" role="alert"><RequestFeedback value={failure} failed /></p>{/if}
   {#if message}<p role="status"><RequestFeedback value={message} /></p>{/if}
   <div class="stack">

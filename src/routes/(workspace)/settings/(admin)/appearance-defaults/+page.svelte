@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t } from '$lib/api.js';
   import { useAppearance, useAdministration } from '$lib/workspace.js';
+  import InfoTip from '$lib/InfoTip.svelte';
   import AppearanceFields from '$lib/AppearanceFields.svelte';
   import type { Appearance } from '../../../../../../shared/appearance.js';
 
@@ -20,8 +21,10 @@
 <svelte:head><title>{t('appearance-defaults')} · {t('title')}</title></svelte:head>
 
 <section class="panel stack" aria-labelledby="appearance-defaults-title">
-  <h2 id="appearance-defaults-title" class="panel-title">{t('appearance-defaults')}</h2>
-  <p class="muted">{t('appearance-defaults-help')}</p>
+  <div class="field-heading panel-title">
+    <h2 id="appearance-defaults-title">{t('appearance-defaults')}</h2>
+    <InfoTip label={t('appearance-defaults')} text={t('appearance-defaults-help')}/>
+  </div>
   <form class="stack" onsubmit={event => { event.preventDefault(); void save(); }}>
     <AppearanceFields settings={draft} {choose} disabled={admin.busy()} />
     <div class="row"><button class="primary" disabled={admin.busy()}>{t('appearance-save-defaults')}</button></div>

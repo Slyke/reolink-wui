@@ -7,6 +7,6 @@
   const workspace = useWorkspace();
 </script>
 
-<svelte:head><title>{t('enrollment-nav')} · {t('title')}</title></svelte:head>
+<svelte:head><title>{t('enrollment')} · {t('title')}</title></svelte:head>
 
 <Enrollment csrf={workspace.current().csrf} bridges={admin.current().bridges} refreshInventory={admin.refresh} />

@@ -3,6 +3,7 @@
   import { formatLocalTimestamp } from './dates.js';
   import type { Camera } from './models.js';
   import RequestFeedback from './RequestFeedback.svelte';
+  import SettingsDisclosure from './SettingsDisclosure.svelte';
 
   let { camera, csrf, refresh }: { camera: Camera; csrf: string; refresh: () => Promise<void> } = $props();
   let duration = $state('timed'), minutes = $state(30), busy = $state(false), error = $state<Feedback>('');
@@ -21,9 +22,7 @@
   }
 </script>
 
-<section class="panel stack">
-  <h3>{t('contact-title')}</h3>
-  <p class="muted">{t('contact-help')}</p>
+<SettingsDisclosure title={t('contact-title')} help={t('contact-help')}>
   <form class="stack" onsubmit={event=>{event.preventDefault();void change();}}>
     {#if disabled}
       <p class="notice">{camera.communication?.disabledUntil ? t('contact-until',{time:formatLocalTimestamp(camera.communication.disabledUntil)}) : t('contact-restart')}</p>
@@ -46,4 +45,4 @@
     </div>
   </form>
   {#if error}<p class="error" role="alert"><RequestFeedback value={error} failed/></p>{/if}
-</section>
+</SettingsDisclosure>

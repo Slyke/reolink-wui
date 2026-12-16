@@ -801,8 +801,8 @@ for (const mode of ['browser','proxy']) {
       expect(adminAppearance.legacy).toBeNull();
       expect(adminAppearance.cookies).not.toContain('d4rk-styleguide-');
 
-      await page.getByRole('link',{name:'Default appearance',exact:true}).click();
-      const appearanceDefaults = page.getByRole('region',{name:'Default appearance',exact:true});
+      await page.getByRole('link',{name:'UI',exact:true}).click();
+      const appearanceDefaults = page.getByRole('region',{name:'UI',exact:true});
       await appearanceDefaults.getByRole('combobox',{name:'Theme',exact:true}).selectOption('paper');
       await appearanceDefaults.getByRole('button',{name:'Save defaults'}).click();
       await expect(page.getByText('Confirmed',{exact:true})).toBeVisible();
@@ -823,7 +823,7 @@ for (const mode of ['browser','proxy']) {
       await bridge.snapshot('beta','availability',{online:true,updated_at:new Date().toISOString()});
       await expect(livePreview).toHaveText(deniedMessage);
       await page.getByRole('link',{name:'Settings',exact:true}).click();
-      await expect(page.getByRole('link',{name:'Default appearance',exact:true})).toHaveCount(0);
+      await expect(page.getByRole('link',{name:'UI',exact:true})).toHaveCount(0);
       await page.getByRole('combobox',{name:'Theme',exact:true}).selectOption('terminal');
       await expect(page.locator('html')).toHaveAttribute('data-palette','terminal');
       await page.getByRole('button',{name:'Use installation defaults'}).click();
@@ -993,7 +993,7 @@ for (const mode of ['browser','proxy']) {
         const rows=await runtime.sql.query('SELECT id FROM cameras WHERE bridge_id=$1 AND remote_id=$2','remote','alpha');
         return rows[0]?.id;
       });
-      await page.getByRole('link',{name:'Bridge callbacks',exact:true}).click();
+      await page.getByRole('link',{name:'Bridge callback',exact:true}).click();
       await page.getByRole('button',{name:/^Bridge /}).click();
       await page.getByRole('option',{name:/Remote bridge/}).click();
       await page.getByLabel('Callback ID',{exact:true}).fill('remote-browser-callback');
@@ -2346,7 +2346,7 @@ for (const mode of ['browser','proxy']) {
       const menuButton = page.getByRole('button',{name:'Open main menu'});
       const drawer = page.getByRole('dialog',{name:'Main menu'});
       const adminHeading=page.getByRole('heading',{name:'Administration',exact:true});
-      const firstAdminLink=page.getByRole('link',{name:'Default appearance'});
+      const firstAdminLink=page.getByRole('link',{name:'Accounts',exact:true});
       expect((await firstAdminLink.boundingBox()).y).toBeGreaterThanOrEqual((await adminHeading.boundingBox()).y + (await adminHeading.boundingBox()).height);
       await expect(menuButton).toBeVisible();
       await menuButton.click();

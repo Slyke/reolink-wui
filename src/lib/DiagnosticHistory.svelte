@@ -3,6 +3,7 @@
   import { diagnosticAccess, downloadDiagnostic } from './diagnostic-download.js';
   import { formatLocalTimestamp } from './dates.js';
   import RequestFeedback from './RequestFeedback.svelte';
+  import InfoTip from './InfoTip.svelte';
   import type { DiagnosticCamera, DiagnosticCursor, DiagnosticPage } from '../../shared/diagnostics.js';
 
   let { cameras, csrf }:{ cameras: DiagnosticCamera[]; csrf:string } = $props();
@@ -35,10 +36,13 @@
 </script>
 
 <section class="stack panel">
-  <h2 class="panel-title">{t('diag-history')}</h2>
+  <div class="field-heading panel-title">
+    <h2>{t('diag-history')}</h2>
+    <InfoTip label={t('diag-history')} text={t('diag-query-hint')}/>
+  </div>
   <form class="stack" onsubmit={event=>{event.preventDefault();void search();}} oninput={()=>{result=undefined;}}>
     <label>{t('diag-query')}
-      <input type="search" bind:value={query} maxlength="160" placeholder={t('diag-query-hint')} autocomplete="off" spellcheck="false" disabled={busy}/>
+      <input type="search" bind:value={query} maxlength="160" autocomplete="off" spellcheck="false" disabled={busy}/>
     </label>
     <fieldset class="stack" disabled={busy}>
       <legend>{t('cameras')}</legend>
@@ -52,12 +56,14 @@
         {/each}
       </div>
     </fieldset>
-    <label class="row"><input type="checkbox" checked={raw} disabled={busy} onchange={event=>{
-      raw = event.currentTarget.checked && confirm(t('diag-search-confirm'));
-      event.currentTarget.checked = raw;
-      result = undefined;
-    }}/>{t('diag-search-raw')}</label>
-    {#if raw}<p class="notice">{t('diag-warning')}</p>{/if}
+    <div class="field-heading">
+      <label class="row"><input type="checkbox" checked={raw} disabled={busy} onchange={event=>{
+        raw = event.currentTarget.checked && confirm(t('diag-search-confirm'));
+        event.currentTarget.checked = raw;
+        result = undefined;
+      }}/>{t('diag-search-raw')}</label>
+      <InfoTip label={t('diag-search-raw')} text={t('diag-warning')}/>
+    </div>
     <button class="primary" disabled={busy}>{t('diag-search')}</button>
   </form>
   {#if error}<p role="alert"><RequestFeedback value={error} failed/></p>{/if}
