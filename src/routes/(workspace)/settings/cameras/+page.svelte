@@ -4,7 +4,8 @@
   import { page } from '$app/state';
   import { onMount, tick } from 'svelte';
   import { api, errorFeedback, t, type Feedback } from '$lib/api.js';
-  import { currentCameraId, type Camera } from '$lib/models.js';
+  import CameraCommunication from '$lib/CameraCommunication.svelte';
+  import { cameraStatus, currentCameraId, type Camera } from '$lib/models.js';
   import { useWorkspace } from '$lib/workspace.js';
   import SearchSelect from '$lib/SearchSelect.svelte';
   import type { SettingsGroup } from '../../../../../shared/access.js';
@@ -77,7 +78,19 @@
       busy = false;
     }
   };
-  onMount(() => { void refresh(); });
+  onMount(() => {
+    void refresh();
+    // Refresh only the bridge's cached roster. Never refresh camera panels on a timer.
+    const timer = setInterval(async () => {
+      if (busy || document.hidden || panels.some(panel=>panel?.working())) return;
+      const next = await api<{cameras:Camera[]}>({path:'/api/v1/cameras'}).catch(()=>null);
+      if (next && !busy && cameras.some(old => {
+        const item = next.cameras.find(candidate=>candidate.id===old.id);
+        return item && (old.availability.disabled !== item.availability.disabled || old.communication?.disabledUntil !== item.communication?.disabledUntil);
+      })) cameras = next.cameras;
+    },10000);
+    return ()=>clearInterval(timer);
+  });
 </script>
 
 <svelte:head><title>{t('camera-settings')} · {t('title')}</title></svelte:head>
@@ -94,8 +107,9 @@
     <SearchSelect label={t('camera-noun')} bind:value={selected} options={cameras.map((item, index) => ({
       value: item.id,
       label: item.name ?? t('camera-generic', { index: index + 1 }),
-      detail: item.model
+      detail: item.availability.disabled ? t('disabled') : item.model
     }))} />
+    {#if camera}<div class="row"><span class="pill" data-status={cameraStatus(camera)}>{t(cameraStatus(camera))}</span></div>{/if}
     {#if camera?.deviceUid}<div class="row"><span class="muted">{t('uid')}</span><span>{camera.deviceUid}</span></div>{/if}
     {#if camera?.hardwareSerial}<div class="row"><span class="muted">{t('serial')}</span><span>{camera.hardwareSerial}</span></div>{/if}
   {:else if !busy && !error}
@@ -120,6 +134,12 @@
   {@const accounts = caps.cameraUsers || caps.rotate}
   {@const recordings = admin || caps.recordings || caps.storageFormat || visible(['recording_schedule','time_lapse']) || caps.options.recordingAudio}
   {#key camera.id}
+    {#if admin && camera.communication}
+      <CameraCommunication {camera} {csrf} {refresh}/>
+    {:else if admin && camera.diagnostics}
+      <a class="button" href={'/settings/diagnostics?camera='+camera.id}>{t('diagnostics')}</a>
+    {/if}
+    {#if !camera.availability.disabled}
     {#if live}
       <SettingsDisclosure title={t('settings-live-image')} open>
         <SettingsPanel bind:this={lights} {camera} {base} {csrf} {online} groups={lightGroups}/>
@@ -191,5 +211,6 @@
       <CameraFirmware bind:this={firmware} {base} {csrf} cameraName={camera.name??camera.id} writable={caps.firmware.write}/>
     {/if}
     {#if !(live || detection || connectivity || accounts || recordings || caps.firmware?.read)}<p class="panel muted">{t('settings-empty')}</p>{/if}
+    {/if}
   {/key}
 {/if}

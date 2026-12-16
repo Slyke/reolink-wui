@@ -93,6 +93,29 @@ For callbacks, prepare a receiver that accepts event JSON via HTTP POST and retu
 
 On Kubernetes, use top-level bridge `callbacks` entries in a ConfigMap and restart reolink-bridge to apply them. Editing callbacks from the WUI requires the bridge config file to be in a writable persistent directory, because the bridge replaces the file atomically.
 
+## Suspend camera communication
+
+Under **Settings → Camera settings**, select a camera and use **Bridge communication**. Administrators can choose a duration or **Until the bridge restarts**, then select **Disable camera communication**. **Enable camera communication** resumes immediately. The bridge holds this state in memory. A bridge restart always clears it.
+
+The bridge suspends active communication, including address recovery, previews, streams, scheduled diagnostics and manual commands. The WUI shows **Disabled** in camera lists and on the Status page. Saved captures remain searchable. The camera can continue tests it has already started, local recording and communication with other clients. Configure each independent bridge separately.
+
+## Diagnostic downloads and storage
+
+Open **Settings → Camera diagnostics** as an administrator. Choose a camera with a verified UID and select **Download support report**. Each fresh download runs one network test on the camera, usually about 20 seconds. Allow at least 100 seconds at the HTTP ingress for connection setup, verification and transfer. The bridge supports native channel 0 and checks the full payload against the camera's reported size, up to 4 MiB. The reference devices were standalone E1 Pros on firmware `v3.1.0.4417_2412122130`. Other models may reject the request.
+
+The support report includes recognized video warnings, interface counters, anonymous ping results and selected hardware, firmware and filesystem information. Unknown lines are omitted. **Raw diagnostics may contain credentials and private configuration.** The raw download requires confirmation. Keep private files and search results out of support tickets. Avoid logging request or response bodies at an ingress.
+
+Archiving and polling start off. To archive, mount a private persistent volume on the WUI **API** server, writable by the API user, and enter its absolute path under **Diagnostic storage**. Use the same path and shared volume on every API replica. Keep the directory outside any web root. The WUI creates `reolink-diagnostics` with mode 0700 and saves files with mode 0600. It uses the database for the index, checksums, schedules and settings. Back up the index and volume together. The raw option stores private files on disk without additional encryption. Restrict host access and use encrypted storage where appropriate.
+
+The WUI API runs the scheduler, saves the files and enforces retention even with the browser closed. The bridge verifies the camera and proxies a single test for each request. It has no diagnostic schedule or archive.
+
+- **Diagnostic storage** sets one directory and the defaults for all cameras. The initial limits are seven days and 100 captures per camera. Private raw storage requires explicit confirmation.
+- Select a camera above and set either or both limits under **Storage**. A blank field follows the current default, including later changes. Clear an override and select **Save camera storage** to use the default again. The WUI removes older captures and their associated raw files when either limit is exceeded. Cleanup runs on save, on settings changes and hourly.
+- **Save new downloads** controls manual and scheduled captures for that camera. Inherit the default, save support reports only, include private raw files, or choose **Do not save**. This last option stops polling for that camera and leaves manual downloads available. Existing files still expire. Explicit storage choices continue to apply when defaults change.
+- Under **WUI polling**, enable **Run scheduled network tests for this camera** and save an interval between 2 minutes and 7 days. The first test is due after that interval. Failed, busy or disabled cameras wait for the next interval. The WUI skips missed intervals. Stopping polling keeps that camera’s retention settings.
+- Clearing the shared directory stops all polling and archiving. Changing directories leaves previous files in place outside automatic cleanup.
+- **Search saved diagnostics** uses a case-insensitive literal search. Select cameras to narrow the search, or leave all selected. An empty query lists captures. Private-file search requires confirmation. Search and saved downloads read only the archive.
+
 ## Camera playback
 
 Dashboard and Monitor read cached JPEGs from Reolink Bridge. **Camera settings → Live view and image → Playback preferences → Preview update interval** defaults to 2 seconds (50 ms minimum). With a connected, configured WebSocket or MQTT source and a bridge advertising preview notifications, WUI fetches only when the cache changes; the interval sets the minimum wait after a frame finishes loading. Without push notifications, it polls at that interval. The bridge controls its separate camera capture interval and can persist previews in Valkey. **Refresh live view** requests a fresh bridge preview. **Refresh on alert** can request the same refresh when an authorized detection starts. **Take snapshot** independently requests a fresh PNG from the camera through the bridge’s configured MQTT capture path. [Bridge preview settings](https://github.com/Slyke/reolink-bridge/blob/master/docs/api.md#background-camera-previews)

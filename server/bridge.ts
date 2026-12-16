@@ -1,3 +1,4 @@
+import { communicationState, type Communication } from '../shared/communication.js';
 import { maxCameraReadRetries } from '../shared/bridges.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -66,6 +67,31 @@ const sameRecovery = (a:AddressRecovery,b:AddressRecovery) => a.defaultSeconds =
   Object.keys(a.cameras).length === Object.keys(b.cameras).length && Object.entries(a.cameras).every(([id,n]) => b.cameras[id] === n);
 
 export class Bridge {
+  private communicationStates = new Map<string,Communication>();
+
+  // Only the local switch may use a unique previous binding during a disconnect.
+  // The bridge checks that binding again before changing its own state.
+  communicationRoute(stable: string) {
+    const live = this.remoteId(stable);
+    if (live) return live;
+    if (this.inventoryUnavailable) return;
+    const matches = [...this.unresolved].filter(([,item])=>item.stable===stable);
+    return matches.length === 1 ? matches[0][0] : undefined;
+  }
+
+  communication(camera: string) {
+    return this.communicationStates.get(camera);
+  }
+
+  disabled(camera: string) {
+    return this.communication(camera)?.disabled ?? (this.state(camera).get('availability')?.reason === 'disabled');
+  }
+
+  updateCommunication(camera: string, state: Communication) {
+    this.communicationStates.set(camera,state);
+    this.channel.emit('update',{kind:'feed'});
+  }
+
   private readonly channel = new EventEmitter().setMaxListeners(0);
   private readonly feeds = new Map<EventSource, FeedState>();
   private lastFeed?: EventSource;
@@ -126,6 +152,7 @@ export class Bridge {
   private recordingCameras = new Set<string>();
   private recordingMetadataCameras = new Set<string>();
   private recordingPreviewCameras = new Set<string>();
+  private diagnosticCameras = new Set<string>();
   private networkCameras = new Set<string>();
   private encodingCameras = new Set<string>();
   private firmwareCameras = new Set<string>();
@@ -298,6 +325,9 @@ export class Bridge {
           void this.scanInventory().catch(() => {});
           return;
         }
+        if (topic === 'availability' && this.communication(camera) && this.disabled(camera) !== (payload.reason === 'disabled')) {
+          void this.scanInventory().catch(()=>{});
+        }
         if (topic === 'state/preview' && (source === 'ws' || source === 'mqtt')) {
           const { etag } = record(record(message.payload).preview);
           if (typeof etag === 'string' && /^"[a-f0-9]{64}"$/.test(etag) && this.previewTags.get(camera) !== etag) {
@@ -413,6 +443,7 @@ export class Bridge {
     camera: string; stableId: string; id: string; command: Envelope; correlation: string; capture?: boolean
   }) {
     this.requireIdentity(camera,stableId);
+    if (this.disabled(camera)) throw new Failure('CAMERA_DISABLED',423);
     const wire = this.wireId(camera);
     const route = capture ? this.config.capture : this.config.commands;
     if (route === 'mqtt' && this.broker) {
@@ -492,6 +523,7 @@ export class Bridge {
   hasFirmware(camera: string) { return this.has('v1') && this.firmwareCameras.has(camera); }
   hasClock(camera: string) { return this.has('v1') && this.clockCameras.has(camera); }
   hasDisplay(camera: string) { return this.has('v1') && this.displayCameras.has(camera); }
+  hasDiagnostics(camera: string) { return this.has('v1') && this.diagnosticCameras.has(camera); }
   hasNetwork(camera: string) { return this.has('v1') && this.networkCameras.has(camera); }
   hasUsers(camera: string) { return this.has('v1') && this.userCameras.has(camera); }
 
@@ -534,10 +566,16 @@ export class Bridge {
     const link = this.http;
     if (!link) throw new Failure('UNSUPPORTED', 422);
     const camera = path.startsWith('/cameras/') ? path.split('/')[2] : undefined;
-    if (camera) this.requireIdentity(camera,stableId);
+    const localSwitch = camera && method === 'PUT' && path === '/cameras/'+camera+'/communication';
+    if (camera && localSwitch) {
+      if (!stableId || this.communicationRoute(stableId) !== camera) throw new Failure('CAMERA_UNKNOWN',409);
+    } else if (camera) {
+      this.requireIdentity(camera,stableId);
+      if (this.disabled(camera)) throw new Failure('CAMERA_DISABLED',423);
+    }
     try {
       return await request({
-        link, path: '/api' + path, search, stableId: camera ? this.wireId(camera) : stableId, method,
+        link, path: '/api' + path, search, stableId: camera && !localSwitch ? this.wireId(camera) : stableId, method,
         data, correlation, ifNoneMatch, range, signal: signal ?? AbortSignal.timeout(18_000)
       });
     } catch {
@@ -651,6 +689,16 @@ export class Bridge {
           }
         }
       }
+      const communication = new Map<string,Communication>();
+      for (const camera of cameras) {
+        const parsed = communicationState.safeParse(camera.communication);
+        if (parsed.success && active.has(camera.id)) communication.set(camera.id,parsed.data);
+      }
+      const communicationChanged = communication.size !== this.communicationStates.size || [...communication].some(([route, value]) => {
+        const old = this.communication(route);
+        return value.disabled !== old?.disabled || value.disabledUntil !== old.disabledUntil;
+      });
+      this.communicationStates = communication;
       const previous = this.inventoryIds;
       const namesChanged = names.size !== this.displayNames.size || [...names].some(([id,name]) => this.displayNames.get(id) !== name);
       this.displayNames = names;
@@ -665,7 +713,7 @@ export class Bridge {
       this.inventoryIds = ids;
       this.inventoryIdentitySupport = cameras.some(camera => typeof camera.stableId === 'string');
       const topicsChanged = this.broker?.setCameraIds(mqttIds);
-      if (restored || topicsChanged || namesChanged || pendingChanged || offlineChanged || !previous || ids.size !== previous.size || [...ids].some(([id, stable]) => previous.get(id) !== stable)) {
+      if (restored || topicsChanged || communicationChanged || namesChanged || pendingChanged || offlineChanged || !previous || ids.size !== previous.size || [...ids].some(([id, stable]) => previous.get(id) !== stable)) {
         this.channel.emit('update', { kind: 'feed' });
       }
       return true;
@@ -687,7 +735,7 @@ export class Bridge {
   }
 
   private updateContract(contract: Envelope) {
-    const previous = JSON.stringify([this.bridgeVersion, [...this.mediaStreams], [...this.previewCameras], [...this.recordingCameras], [...this.recordingPreviewCameras], [...this.recordingMetadataCameras], [...this.storageCameras], [...this.timeLapsePhotoCameras], [...this.mediaFileCameras], [...this.userCameras], [...this.networkCameras], [...this.displayCameras], [...this.clockCameras], [...this.firmwareCameras], [...this.encodingCameras]]);
+    const previous = JSON.stringify([this.bridgeVersion, [...this.diagnosticCameras], [...this.mediaStreams], [...this.previewCameras], [...this.recordingCameras], [...this.recordingPreviewCameras], [...this.recordingMetadataCameras], [...this.storageCameras], [...this.timeLapsePhotoCameras], [...this.mediaFileCameras], [...this.userCameras], [...this.networkCameras], [...this.displayCameras], [...this.clockCameras], [...this.firmwareCameras], [...this.encodingCameras]]);
     const ok = contract.version === 1;
     this.appliedRecovery = ok ? parseRecovery(record(contract.addressRecovery)) : undefined;
     const retries = contract.cameraReadRetries;
@@ -733,6 +781,8 @@ export class Bridge {
       ? contract.clockCameras.slice(0,128).filter((camera): camera is string => typeof camera === 'string' && this.inScope(camera)) : []);
     this.displayCameras = new Set(ok && Array.isArray(contract.displayCameras)
       ? contract.displayCameras.slice(0,128).filter((camera): camera is string => typeof camera === 'string' && this.inScope(camera)) : []);
+    this.diagnosticCameras = new Set(ok && Array.isArray(contract.diagnosticCameras)
+      ? contract.diagnosticCameras.slice(0,128).filter((camera): camera is string => typeof camera === 'string' && this.inScope(camera)) : []);
     this.networkCameras = new Set(ok && Array.isArray(contract.networkCameras)
       ? contract.networkCameras.slice(0,128).filter((camera): camera is string => typeof camera === 'string' && this.inScope(camera)) : []);
     this.userCameras = new Set(ok && Array.isArray(contract.userCameras)
@@ -742,7 +792,7 @@ export class Bridge {
       ? storage.slice(0,128).filter((camera): camera is string => typeof camera === 'string' && this.inScope(camera)) : []);
     this.previewCameras = new Set(ok && Array.isArray(contract.previewCameras) ? contract.previewCameras
       .slice(0, 128).filter((camera): camera is string => typeof camera === 'string' && this.inScope(camera)) : []);
-    if (previous !== JSON.stringify([this.bridgeVersion, [...this.mediaStreams], [...this.previewCameras], [...this.recordingCameras], [...this.recordingPreviewCameras], [...this.recordingMetadataCameras], [...this.storageCameras], [...this.timeLapsePhotoCameras], [...this.mediaFileCameras], [...this.userCameras], [...this.networkCameras], [...this.displayCameras], [...this.clockCameras], [...this.firmwareCameras], [...this.encodingCameras]])) this.channel.emit('update', { kind: 'feed' });
+    if (previous !== JSON.stringify([this.bridgeVersion, [...this.diagnosticCameras], [...this.mediaStreams], [...this.previewCameras], [...this.recordingCameras], [...this.recordingPreviewCameras], [...this.recordingMetadataCameras], [...this.storageCameras], [...this.timeLapsePhotoCameras], [...this.mediaFileCameras], [...this.userCameras], [...this.networkCameras], [...this.displayCameras], [...this.clockCameras], [...this.firmwareCameras], [...this.encodingCameras]])) this.channel.emit('update', { kind: 'feed' });
     return ok;
   }
 

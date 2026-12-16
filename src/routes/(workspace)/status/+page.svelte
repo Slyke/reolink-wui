@@ -15,6 +15,8 @@
     const timestamp = value ? Date.parse(value) : NaN;
     return Number.isFinite(timestamp) ? new Date(timestamp).toISOString().slice(0, 19).replace('T', ' ') : unreported;
   };
+  type Disabled = {id:string;name?:string;disabledUntil?:string|null};
+  let disabled = $state<Disabled[]>([]);
   let upstreams = $state<Upstream[]>([]);
   let busy = $state(false);
   let loaded = $state(false);
@@ -24,13 +26,15 @@
     if (busy) return;
     busy = true;
     try {
-      const status = await api<{ upstreams: Upstream[]; build?: BuildInfo }>({ path: '/api/v1/status' });
+      const status = await api<{ upstreams: Upstream[]; disabledCameras:Disabled[]; build?: BuildInfo }>({ path: '/api/v1/status' });
       upstreams = status.upstreams;
+      disabled = status.disabledCameras ?? [];
       apiBuild = status.build ?? null;
       error = '';
     } catch (err) {
       apiBuild = null;
       upstreams = [];
+      disabled = [];
       error = errorFeedback(err);
     } finally {
       busy = false;
@@ -70,6 +74,17 @@
   <button disabled={busy} onclick={refresh}>{t('refresh')}</button>
 </div>
 {#if error}<p class="error" role="alert"><RequestFeedback value={error} failed /></p>{/if}
+{#if disabled.length}
+  <section class="panel stack">
+    <h2>{t('contact-disabled-cameras')}</h2>
+    {#each disabled as item (item.id)}
+      <div class="row between">
+        <a href={'/settings/cameras?camera='+item.id}>{item.name ?? t('camera-noun')}</a>
+        <span class="pill" data-status="disabled">{t('disabled')}</span>
+      </div>
+    {/each}
+  </section>
+{/if}
 <section class="panel stack" aria-labelledby="build-title">
   <h2 class="panel-title" id="build-title">{t('build-information')}</h2>
   {#if data.uiBuild.gitSha && apiBuild?.gitSha && data.uiBuild.gitSha !== apiBuild.gitSha}

@@ -351,7 +351,7 @@
   </div>
   {#if cameras.length}
     <SearchSelect label={t('camera-noun')} value={selected} onchange={({ value }) => { void navigate(listUrl(value), true); }} options={cameras.map((item, index) => ({
-      value: item.id, label: item.name ?? t('camera-generic', { index: index + 1 }), detail: item.model
+      value: item.id, label: item.name ?? t('camera-generic', { index: index + 1 }), detail: item.availability.disabled ? t('disabled') : item.model
     }))} />
   {:else if initial}
     <p role="status">{t('loading')}</p>
@@ -359,7 +359,7 @@
     <p class="muted">{t('no-cameras')}</p>
   {/if}
   {#if camera && !canBrowse}
-    <p class="muted" role="status">{t(camera.identityPending ? 'recordings-identity-pending' : !camera.capabilities.recordingsAllowed
+    <p class="muted" role="status">{t(camera.availability.disabled ? 'disabled' : camera.identityPending ? 'recordings-identity-pending' : !camera.capabilities.recordingsAllowed
       ? 'recordings-no-grant' : camera.capabilities.awaitingRecordingContract ? 'recordings-contract-pending' : 'recordings-unavailable')}</p>
   {/if}
   {#if cameraError}<p role="alert" class="error"><RequestFeedback value={cameraError} failed /></p>{/if}

@@ -293,7 +293,8 @@ export const available = ({ bridge, remote }: { bridge: Bridge; remote: string }
     typeof raw.count === 'number' && Number.isInteger(raw.count) && raw.count > raw.index && typeof raw.address === 'string' &&
     typeof raw.recoverySeconds === 'number' && raw.recoverySeconds > 0
     ? {index:raw.index,count:raw.count,address:raw.address,recoverySeconds:raw.recoverySeconds} : undefined;
-  return { addressRoute, stale: !ready, online: ready ? bool(source?.online) : undefined, updatedAt: date(source?.updated_at) };
+  const disabled = bridge.disabled(remote);
+  return { addressRoute, disabled, stale: !ready, online: disabled ? false : ready ? bool(source?.online) : undefined, updatedAt: date(source?.updated_at) };
 };
 
 const allowedRange = ({ value, bounds }: { value: number; bounds?: { min: number; max: number } }) => (

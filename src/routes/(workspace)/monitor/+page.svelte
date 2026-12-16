@@ -9,6 +9,7 @@
   import { defaultEventRetention, maxFeedGapReports, type FeedGap } from '../../../../shared/events.js';
   import { useWorkspace } from '$lib/workspace.js';
   import type { InventoryState } from '../../../../shared/upstreams.js';
+  import CameraDisabled from '$lib/CameraDisabled.svelte';
   import CameraPanel from '$lib/CameraPanel.svelte';
   import SettingsDisclosure from '$lib/SettingsDisclosure.svelte';
   import FeedGapNotice from '$lib/FeedGapNotice.svelte';
@@ -266,8 +267,15 @@
       {/if}
     </aside>
     {#key camera.id}
+      {#if camera.availability.disabled}
+        <section class="panel stack">
+          <div class="row between"><h2>{camera.name ?? t('camera-noun')}</h2><span class="pill" data-status="disabled">{t('disabled')}</span></div>
+          <CameraDisabled {camera}/>
+        </section>
+      {:else}
       <CameraPanel {camera} {revision} previewTag={previewTags[camera.id]} pushConnected={feed} {events} {historyError} {alertFrameRequest}
         administer={workspace.current().user.admin} csrf={workspace.current().csrf} />
+      {/if}
     {/key}
   </div>
 {/if}

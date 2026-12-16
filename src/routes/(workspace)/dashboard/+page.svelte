@@ -8,6 +8,7 @@
   import { useWorkspace } from '$lib/workspace.js';
   import { matchesPreviewAlert, type LiveStream } from '../../../../shared/playback.js';
   import type { InventoryState } from '../../../../shared/upstreams.js';
+  import CameraDisabled from '$lib/CameraDisabled.svelte';
   import CameraLiveView from '$lib/CameraLiveView.svelte';
 
   const workspace = useWorkspace();
@@ -117,9 +118,13 @@
           <h2 id={'dashboard-camera-' + camera.id} class="wrap"><a href={'/monitor?camera=' + camera.id}>{name}</a></h2>
           <span class="pill" data-status={cameraStatus(camera)}>{t(cameraStatus(camera))}</span>
         </div>
+        {#if camera.availability.disabled}
+          <CameraDisabled {camera}/>
+        {:else}
         <CameraLiveView {camera} {name} compact linked={linkedCamera === camera.id} {linkedStream}
           setLink={(open,stream) => cameraLink(camera.id,open,stream)} csrf={workspace.current().csrf} administer={workspace.current().user.admin}
           previewTag={previewTags[camera.id]} {pushConnected} refreshRequest={frameRequests[camera.id] ?? 0} />
+        {/if}
       </article>
     {/each}
   </div>

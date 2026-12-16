@@ -15,6 +15,7 @@ import { available, capabilities, information } from './cameras.js';
 import type { Permission } from '../shared/access.js';
 import { defaultInventoryIntervalSeconds, type InventoryState } from '../shared/upstreams.js';
 import { EventHistory } from './event-history.js';
+import { CameraDiagnostics } from './diagnostics.js';
 import { appearanceOverrides, defaultAppearance } from '../shared/appearance.js';
 
 export const uuid = schema.uuid({ version: 'v4' });
@@ -32,6 +33,7 @@ export class Runtime {
   readonly auth: Auth;
   readonly ops: Operations;
   readonly history: EventHistory;
+  readonly diagnostics: CameraDiagnostics;
   private readonly historyKeys = new Map<string,string>();
   private readonly eventObservers = new Map<string, () => void>();
   private readonly bridgeChanges = new EventEmitter().setMaxListeners(0);
@@ -48,6 +50,7 @@ export class Runtime {
     this.auth = new Auth(config, sql);
     this.ops = new Operations(sql);
     this.history = new EventHistory(config.eventHistory, sql);
+    this.diagnostics = new CameraDiagnostics(this);
   }
 
   async start() {
@@ -336,6 +339,7 @@ export class Runtime {
     await Promise.all([this.inventoryTask, this.inventoryUpdates, this.bridgeUpdates]);
     this.eventObservers.forEach(stop => stop());
     this.bridgeChanges.removeAllListeners();
+    await this.diagnostics.close();
     await this.history.close();
     return Promise.all([...this.bridges.values()].map(bridge => bridge.close()).concat([this.sql.close(), Promise.resolve(this.auth.close()).then(() => undefined)]));
   }
@@ -359,6 +363,7 @@ export class Runtime {
       if (bridge?.waitingForCamera(row.last_route,row.remote_id)) throw new Failure('CAMERA_OFFLINE',409);
       throw new Failure('CAMERA_UNKNOWN',404);
     }
+    if (permission !== 'view' && bridge.disabled(remote)) throw new Failure('CAMERA_DISABLED',423);
     return { row: { ...row, routeId: remote }, grant, bridge, session };
   }
 
@@ -404,14 +409,18 @@ export class Runtime {
     }
     const [defaults] = await this.sql.query<{seconds:number}>('SELECT address_recovery_seconds AS seconds FROM instance_settings WHERE id=1');
     return rows.map(({ row, bridge, remote, pending, offline }) => {
+      const contactRoute = remote ?? bridge.communicationRoute(row.remote_id);
+      const communication = contactRoute ? bridge.communication(contactRoute) : undefined;
       const info = information({ state: remote ? bridge.state(remote) : new Map(), camera: row, displayName:bridge.displayName(row.remote_id), serial: remote ? bridge.hardware(remote)?.serial : undefined });
       return {
         id: row.id, previousIds: previous.get(row.id), ...info, name: info.name ?? row.last_display_name ?? (pending ? pending.name : undefined),
         addressRecoveryConfigurable: Boolean(row.hardware_source), addressRecoveryDefaultSeconds: defaults.seconds, addressRecoverySeconds: row.address_recovery_seconds,
-        identityPending: Boolean(pending),
-        availability: remote ? available({ bridge, remote }) : { stale: !offline, online: offline ? false : undefined, updatedAt: undefined, addressRoute: undefined },
+        identityPending: Boolean(pending && !communication?.disabled),
+        communication,
+        diagnostics: Boolean(remote && bridge.hasDiagnostics(remote) && row.verified_uid && account.admin === 1),
+        availability: remote ? available({ bridge, remote }) : { disabled:communication?.disabled ?? false, stale: !offline, online: offline || communication?.disabled ? false : undefined, updatedAt: undefined, addressRoute: undefined },
         previewIntervalMs: row.preview_interval_ms, previewPush: Boolean(remote && bridge.previewPush(remote)), refreshOnAlert: row.preview_refresh_on_alert,
-        capabilities: capabilities({ bridge, remote: remote ?? '', grant: new Set(remote ? row.permissions : []), proxy: Boolean(remote && row.rtsp_proxy) })
+        capabilities: capabilities({ bridge, remote: remote ?? '', grant: new Set(remote && !bridge.disabled(remote) ? row.permissions : []), proxy: Boolean(remote && !bridge.disabled(remote) && row.rtsp_proxy) })
       };
     });
   }

@@ -155,7 +155,24 @@ const migrations = [
   `ALTER TABLE cameras ADD COLUMN last_route TEXT;
   ALTER TABLE cameras ADD COLUMN last_display_name TEXT;
   ALTER TABLE cameras ADD COLUMN address_recovery_seconds INTEGER CHECK (address_recovery_seconds BETWEEN 1 AND 86400);
-  ALTER TABLE instance_settings ADD COLUMN address_recovery_seconds INTEGER NOT NULL DEFAULT 60 CHECK (address_recovery_seconds BETWEEN 1 AND 86400);`
+  ALTER TABLE instance_settings ADD COLUMN address_recovery_seconds INTEGER NOT NULL DEFAULT 60 CHECK (address_recovery_seconds BETWEEN 1 AND 86400);`,
+  `ALTER TABLE instance_settings ADD COLUMN diagnostic_directory TEXT NOT NULL DEFAULT '';
+  ALTER TABLE instance_settings ADD COLUMN diagnostic_days INTEGER NOT NULL DEFAULT 7;
+  ALTER TABLE instance_settings ADD COLUMN diagnostic_limit INTEGER NOT NULL DEFAULT 100;
+  ALTER TABLE instance_settings ADD COLUMN diagnostic_raw INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE diagnostic_polls (
+    camera TEXT PRIMARY KEY REFERENCES cameras(id) ON DELETE CASCADE, minutes INTEGER NOT NULL,
+    next_pull BIGINT NOT NULL, last_pull BIGINT, outcome TEXT
+  );
+  CREATE TABLE diagnostic_captures (
+    id TEXT PRIMARY KEY, directory TEXT NOT NULL, camera TEXT NOT NULL REFERENCES cameras(id),
+    created BIGINT NOT NULL, report_hash TEXT NOT NULL, raw_hash TEXT
+  );
+  CREATE INDEX diagnostic_time ON diagnostic_captures(directory,created,id);
+  CREATE INDEX diagnostic_camera ON diagnostic_captures(directory,camera,created,id);`,
+  `ALTER TABLE cameras ADD COLUMN diagnostic_days INTEGER CHECK (diagnostic_days BETWEEN 1 AND 3650);
+  ALTER TABLE cameras ADD COLUMN diagnostic_limit INTEGER CHECK (diagnostic_limit BETWEEN 1 AND 10000);
+  ALTER TABLE cameras ADD COLUMN diagnostic_storage TEXT CHECK (diagnostic_storage IN ('off','reports','private'));`
 ];
 
 const openSqlite = ({ path }: { path: string }): Sql => {

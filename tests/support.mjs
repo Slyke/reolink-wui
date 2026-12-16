@@ -181,6 +181,9 @@ export const fixtureBridge = async ({ previewCameras = [], capture = false, webs
   let playbackFailure;
   let storageFailure;
   let cameraReadRetries = 2;
+  const diagnosticCalls = [];
+  const communication = new Map();
+  let diagnosticResult = camera => Buffer.from('private-fixture-' + camera + '\0\n3 packets transmitted, 2 packets received, 33% packet loss\n');
   let addressRecovery = {defaultSeconds:60,cameras:{}};
   const ai = { ai_person:{sensitivity:76,delay_seconds:2}, ai_pet:{sensitivity:60,delay_seconds:0} };
   let lose = false;
@@ -419,12 +422,12 @@ export const fixtureBridge = async ({ previewCameras = [], capture = false, webs
       return res.end(JSON.stringify(addressRecovery));
     }
     if (req.url === '/api/contract') return res.end(JSON.stringify({
-      version:1, cameraReadRetries, addressRecovery, terminate, terminationOptions, talk:true, detectionZones:imageSettings, privacyMaskEditing:imageSettings, ftpDestination:imageSettings, deviceOptions:imageSettings, displayCameras:inventory, encodingCameras:inventory, clockCameras:inventory, rtspSettings:true, networkCameras:inventory, userCameras:inventory, settings:['leds','spotlight','motion','ai',...(imageSettings?['image']:[]),...(recordingSettings?['recording_schedule','time_lapse']:[])], eventStream:apiEvents, media:true, mediaCameras:{alpha:['main','sub','third'], beta:['main']},
+      version:1, cameraReadRetries, addressRecovery, terminate, terminationOptions, talk:true, detectionZones:imageSettings, privacyMaskEditing:imageSettings, ftpDestination:imageSettings, deviceOptions:imageSettings, displayCameras:inventory, encodingCameras:inventory, clockCameras:inventory, rtspSettings:true, diagnosticCameras:inventory, networkCameras:inventory, userCameras:inventory, settings:['leds','spotlight','motion','ai',...(imageSettings?['image']:[]),...(recordingSettings?['recording_schedule','time_lapse']:[])], eventStream:apiEvents, media:true, mediaCameras:{alpha:['main','sub','third'], beta:['main']},
       mediaFileCameras:inventory, previewNotifications, recordingMetadataCameras:recordings?['alpha','beta']:[], previewCameras, recordingPreviewCameras:recordings?['alpha','beta']:[], timeLapsePhotoCameras:recordings?['alpha','beta']:[], storageCameras:recordings?['alpha','beta']:[], recordingsCameras:recordings&&playbackAvailable?['alpha','beta']:[], enrollment:!!enrollmentTargets, inventory:true, callbacks:true
     }));
     if (req.url === '/api/inventory') {
       inventoryReads++;
-      return res.end(JSON.stringify({ cameras:inventory.map(id => ({ id, stableId:identities[id], ...physical[id], active:true })) }));
+      return res.end(JSON.stringify({ cameras:inventory.map(id => ({ id, stableId:identities[id], ...physical[id], active:true, communication:communication.get(id) ?? {disabled:false,disabledUntil:null} })) }));
     }
     if (/^\/api\/callbacks(?:\/[^/]+)?$/.test(req.url)) {
       const id = req.url.split('/')[3];
@@ -434,6 +437,22 @@ export const fixtureBridge = async ({ previewCameras = [], capture = false, webs
       return res.end(JSON.stringify({ ok:true, correlation_id:req.headers['x-correlation-id'], callbacks }));
     }
     const cameraId = req.url.split('/')[3];
+    if (req.url === '/api/cameras/'+cameraId+'/communication' && req.method === 'PUT') {
+      const {mode,seconds} = await read(req);
+      const value = {disabled:mode!=='enabled',disabledUntil:mode==='timed'?new Date(Date.now()+seconds*1000).toISOString():null};
+      communication.set(cameraId,value);
+      return res.end(JSON.stringify({communication:value}));
+    }
+    if (req.url === '/api/cameras/'+cameraId+'/diagnostics') {
+      diagnosticCalls.push({cameraId,method:req.method,stableId:req.headers['x-camera-stable-id']});
+      const result = await diagnosticResult(cameraId);
+      if (!result) {
+        res.statusCode = 502;
+        return res.end(JSON.stringify({errorKey:'API_DIAGNOSTICS_FAILED',private:'private-fixture'}));
+      }
+      res.setHeader('content-type','application/octet-stream');
+      return res.end(result);
+    }
     const talk=req.url.match(/^\/api\/cameras\/[^/]+\/talk(?:\/([0-9a-f-]+))?$/);
     if(talk){
       const format={available:true,sampleRate:16000,blockSamples:1025};
@@ -792,6 +811,7 @@ export const fixtureBridge = async ({ previewCameras = [], capture = false, webs
     setRecordingCount: value => { recordingCount = value; },
     setLegacyClock: value => { legacyClock=value; },
     setStorageFailure: value => { storageFailure = value; },
+    diagnosticCalls, setDiagnosticResult: fn => { diagnosticResult = fn; },
     recoverySettings: () => addressRecovery,
     setCameraReadRetries: value => { cameraReadRetries = value; },
     cameraReadRetries: () => cameraReadRetries,

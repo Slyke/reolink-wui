@@ -928,6 +928,25 @@ Content-Type: application/json
 }
 ```
 
+### Camera communication and diagnostics
+
+These routes require an administrator. Send the session cookie, CSRF token and public origin for all POST and PUT requests. All paths below are relative to `/api/v1`. The camera list includes `availability.disabled` and, for compatible bridges, `communication.disabled` and `communication.disabledUntil`. The Status response includes `disabledCameras` filtered by view access.
+
+| Method and path | Input and result |
+| --- | --- |
+| `PUT /cameras/{camera}/communication` | Send `{"mode":"timed","seconds":1800}`, `{"mode":"untilRestart"}` or `{"mode":"enabled"}`. Returns the bridge's in-memory communication state. |
+| `POST /cameras/{camera}/diagnostics` | Send `{"raw":false}` to run one test and download a sanitized text report. The response header `X-Diagnostic-Archive: failed` signals a local storage error without losing the download. |
+| `GET /admin/diagnostics` | Returns storage defaults, verified cameras, availability, per-camera overrides, poll intervals and last scheduled results. |
+| `PUT /admin/diagnostics` | Send `{"directory":"/data","retentionDays":7,"maxReports":100,"saveRaw":false}`. An empty directory turns off storage and polling. Saving raw files requires `"acknowledgePrivate":true` in the same request. |
+| `PUT /admin/diagnostics/{camera}/storage` | Send `{"storage":"reports","retentionDays":30,"maxReports":null}`. Each null field inherits the corresponding WUI default. Storage accepts `null`, `"reports"`, `"private"` or `"off"`. Include `"acknowledgePrivate":true` if the resulting mode saves raw files. Turning storage off clears the schedule for that camera. |
+| `PUT /admin/diagnostics/{camera}/poll` | Send `{"minutes":60}` to schedule this camera on the WUI or `{"minutes":null}` to stop. Polling requires a storage directory and an enabled archive for this camera. Stopping preserves its storage overrides. |
+| `POST /admin/diagnostics/search` | Send `{"cameras":[],"query":"VDOTRIG","raw":false}`. An empty camera array includes all cameras. Pass the response's `next` cursor as `before` for older files, including when a batch has no matches. |
+| `POST /admin/diagnostics/{capture}/download` | Send `{"raw":false}` for the saved report. No camera request is made. |
+
+The WUI accepts 1–3650 days and 1–10000 captures per camera for both defaults and overrides. A smaller effective limit removes excess captures immediately. Settings, search and cleanup operate locally on the WUI API host. Only a manual or scheduled pull calls the bridge diagnostic endpoint.
+
+For a private download or search use `"raw":true,"acknowledgePrivate":true`. Private results can include credentials. The browser asks for confirmation first. See [deployment and retention](deployment.md#diagnostic-downloads-and-storage).
+
 ## WUI live view and talk
 
 #### `GET /api/v1/cameras/{camera}/playback`

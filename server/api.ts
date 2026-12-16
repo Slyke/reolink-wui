@@ -21,6 +21,7 @@ import { talkRoutes } from './talk-routes.js';
 import { ftpRoutes } from './ftp-routes.js';
 import { deviceOptionsRoutes } from './device-options-routes.js';
 import { displayRoutes } from './display-routes.js';
+import { diagnosticRoutes } from './diagnostic-routes.js';
 import { networkRoutes } from './network-routes.js';
 import { cameraRoutes } from './camera-routes.js';
 import { adminRoutes } from './admin-routes.js';
@@ -110,11 +111,14 @@ export const api = async ({ config, tls }: { config: Config; tls?: ServerOptions
 
   app.get(path + '/status', async request => {
     const { account } = await runtime.auth.require({ request });
-    return { build: runtimeBuild, upstreams: await runtime.upstreams({ account }) };
+    const disabledCameras = (await runtime.views({account})).filter(c=>c.availability.disabled)
+      .map(c=>({id:c.id,name:c.name,disabledUntil:c.communication?.disabledUntil}));
+    return { build: runtimeBuild, upstreams: await runtime.upstreams({ account }), disabledCameras };
   });
 
   cameraRoutes({ api: app, path, runtime });
   networkRoutes({ api: app, path, runtime });
+  diagnosticRoutes({ api: app, path, runtime });
   deviceOptionsRoutes({ api: app, path, runtime });
   talkRoutes({ api: app, path, runtime });
   ftpRoutes({ api: app, path, runtime });

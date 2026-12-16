@@ -11,6 +11,8 @@ import {
   settingSchema, settingValues, statusPtz, validatePtz, validateSetting, visibleState
 } from './cameras.js';
 import { Failure } from './errors.js';
+import { audit, type CameraRef } from './db.js';
+import { communicationChange, communicationState } from '../shared/communication.js';
 import { input, uuid, type Runtime } from './runtime.js';
 import { validatePng } from './png.js';
 import { jsonResponse } from './net.js';
@@ -32,6 +34,29 @@ export const cameraRoutes = ({ api, path, runtime }: { api: FastifyInstance; pat
     const { account } = await runtime.auth.require({ request });
     const cameras = await runtime.views({ account });
     return { cameras, ...(account.admin === 1 ? { inventory: runtime.inventoryState() } : {}) };
+  });
+  api.put<{ Params:{id:string} }>(cameras+'/:id/communication',async request=>{
+    const session = await runtime.admin({request,mutate:true});
+    const id = input({schema:uuid,value:request.params.id});
+    const [row] = await runtime.sql.query<CameraRef>('SELECT * FROM cameras WHERE id=$1',id);
+    const bridge = row && runtime.bridges.get(row.bridge_id);
+    const route = bridge?.communicationRoute(row.remote_id);
+    if (!bridge || !route) throw new Failure('CAMERA_UNKNOWN',404);
+    if (!bridge.communication(route)) throw new Failure('UNSUPPORTED',422);
+    const data = input({schema:communicationChange,value:request.body});
+    const response = await bridge.api({path:'/cameras/'+route+'/communication',method:'PUT',stableId:row.remote_id,
+      data,correlation:request.id});
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Failure(response.status === 409 ? 'CAMERA_UNKNOWN' : 'BRIDGE_UNAVAILABLE',502);
+    }
+    const parsed = communicationState.safeParse(record(await jsonResponse({response})).communication);
+    if (!parsed.success || parsed.data.disabled !== (data.mode !== 'enabled') ||
+        Boolean(parsed.data.disabledUntil) !== (data.mode === 'timed')) throw new Failure('BRIDGE_UNAVAILABLE',502);
+    if (bridge.communicationRoute(row.remote_id) === route) bridge.updateCommunication(route,parsed.data);
+    await audit({query:runtime.sql.query,actor:session.account.id,resource:row.id,
+      action:'communication.'+data.mode,outcome:'confirmed',correlation:request.id});
+    return parsed.data;
   });
   api.put(cameras + '/order', async request => {
     const { account } = await runtime.auth.require({ request, mutate: true });
