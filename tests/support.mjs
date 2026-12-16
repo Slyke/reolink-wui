@@ -76,7 +76,7 @@ const caps = {
     spotlight: { manual:true, hold:true, brightness:true, brightness_min:0, brightness_max:100, modes:['off','motion'] },
     ai_person: { sensitivity:true, delay_seconds:true }, ai_pet: { sensitivity:true, delay_seconds:true }
   } },
-  ptz: { discovery: 'detected', supported:true, pan:true, tilt:true, presets:true, save_presets:true, delete_presets:true, duration_ms:{min:50,max:3000}, speed_range:{min:1,max:64}, zoom_range:{min:0,max:27} }
+  ptz: { discovery: 'detected', supported:true, pan:true, tilt:true, presets:true, save_presets:true, delete_presets:true, monitor_point:true, duration_ms:{min:50,max:3000}, speed_range:{min:1,max:64}, zoom_range:{min:0,max:27} }
 };
 
 const pngChunk = (name, data) => {
@@ -144,6 +144,7 @@ export const fixtureBridge = async ({ previewCameras = [], capture = false, webs
   let sensitivity = 40;
   const presets = new Map([[2,'Default']]);
   let presetPan = 12;
+  const monitorPoint = {configured:false, enabled:false, seconds:45};
   const presetPans = new Map([[2,22]]);
   let brightness = 5;
   let spotlightMode = 1, held = false, temporaryUntil = null;
@@ -271,6 +272,14 @@ export const fixtureBridge = async ({ previewCameras = [], capture = false, webs
         const errorKey = ptzFailure; ptzFailure = undefined;
         return {id,ok:false,correlation_id:uuid(),errorKey};
       }
+    }
+    if (command.setting === 'ptz' && ['get_monitor_point','save_monitor_point','set_monitor_return','goto_monitor_point'].includes(command.action.op)) {
+      const {op,enabled,seconds} = command.action;
+      if (op === 'save_monitor_point') monitorPoint.configured = true;
+      if (!monitorPoint.configured && op !== 'get_monitor_point') return {id,ok:false,errorKey:'PTZ_MONITOR_UNSET'};
+      if (op === 'set_monitor_return') Object.assign(monitorPoint,{enabled,seconds});
+      if (op === 'goto_monitor_point') return {id,ok:true,verified:false,result:{action:op}};
+      return {id,ok:true,verified:true,result:{monitor_point:{...monitorPoint,private:token}}};
     }
     if (command.setting === 'ptz' && command.action.op === 'delete_preset') {
       presets.delete(command.action.preset_id);

@@ -59,7 +59,7 @@ export const cameraRoutes = ({ api, path, runtime }: { api: FastifyInstance; pat
       schema: z.strictObject({ operationId: uuid, action: ptzSchema, interrupts: uuid.optional() }).refine(body => !body.interrupts || body.action.op === 'stop'),
       value: request.body
     });
-    const read = action.op === 'status' || action.op === 'list_presets';
+    const read = action.op === 'status' || action.op === 'list_presets' || action.op === 'get_monitor_point';
     const context = await runtime.camera({
       request, id: request.params.id, permission: read ? 'ptz.read' : 'ptz.write', mutate: true
     });
@@ -73,7 +73,7 @@ export const cameraRoutes = ({ api, path, runtime }: { api: FastifyInstance; pat
       action: 'ptz.' + action.op, input: { action, interrupts }, reconcileGroup: read || stop ? undefined : 'ptz',
       bypass: stop, serialized: !read,
       execute: async () => {
-        if (['move','stop','goto_preset','set_zoom','delete_preset','save_preset'].includes(action.op)) {
+        if (!read && action.op !== 'set_monitor_return' && action.op !== 'save_monitor_point') {
           await runtime.sql.query('UPDATE cameras SET ptz_intent=$1 WHERE id=$2',operationId,row.id);
         }
         if (interrupts) {
@@ -95,9 +95,10 @@ export const cameraRoutes = ({ api, path, runtime }: { api: FastifyInstance; pat
           throw error;
         });
         const outcome = result({ reply: response, write: !read });
-        if (read && response.ok === false && response.errorKey === 'PTZ_CONNECT_FAILED') {
-          return { ...outcome, reason: 'PTZ_READ_FAILED' };
+        if (response.ok === false && (response.errorKey === 'PTZ_MONITOR_READ_FAILED' || (read && response.errorKey === 'PTZ_CONNECT_FAILED'))) {
+          return { ...outcome, outcome: 'rejected', reason: 'PTZ_READ_FAILED' };
         }
+        if (response.errorKey === 'PTZ_MONITOR_UNSET') return { ...outcome, outcome: 'rejected', reason: 'PTZ_MONITOR_UNSET' };
         // Native timed_move returns these Start errors only after an acknowledged Stop.
         // A failed Stop has its own error and must keep the unknown-outcome barrier.
         if (action.op === 'move' && ['PTZ_START_INTERRUPTED','PTZ_MOVE_START_FAILED'].includes(String(response.errorKey))) {
@@ -112,6 +113,15 @@ export const cameraRoutes = ({ api, path, runtime }: { api: FastifyInstance; pat
         }
         if (response.ok === true) {
           let status = statusPtz({ raw: record(response.result) });
+          if (action.op === 'get_monitor_point' && !status.monitorPoint) {
+            return { ...outcome, outcome: 'rejected', reason: 'PTZ_READ_FAILED' };
+          }
+          if (action.op === 'save_monitor_point' || action.op === 'set_monitor_return') {
+            const point = status.monitorPoint;
+            if (!point?.configured || (action.op === 'set_monitor_return' && (point.enabled !== action.enabled || point.seconds !== action.seconds))) {
+              outcome.outcome = 'unverified';
+            }
+          }
           if ((action.op === 'save_preset' || action.op === 'delete_preset') && outcome.outcome === 'unverified') {
             // Some cameras acknowledge the write before their preset list reflects it.
             const readPtz = (op: 'list_presets' | 'status') => bridge.command({

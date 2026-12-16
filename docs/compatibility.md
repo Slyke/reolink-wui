@@ -4,7 +4,7 @@ Capabilities describe a specific camera/channel as reported by the bridge. Model
 
 | Model / revision / firmware | Feature | Transport | Evidence and limits |
 | --- | --- | --- | --- |
-| Standalone cameras with the bridge's Baichuan capability discovery | PTZ reads, bounded moves, Stop, presets, zoom; spotlight, LED, motion and AI settings | HTTP, WS, or MQTT 5 for supported typed commands | Exercised against the bridge's mock camera and local broker. Each operation and native range comes from the channel's capabilities. |
+| Standalone cameras with the bridge's Baichuan capability discovery | PTZ reads, bounded moves, Stop, presets, monitor point on channels advertising `ptz.monitor_point`, zoom; spotlight, LED, motion and AI settings | HTTP, WS, or MQTT 5 for supported typed commands | Exercised against the bridge's mock camera and local broker. Each operation and native range comes from the channel's capabilities. |
 | Baichuan capture support | PNG snapshot and download | MQTT 5 | Bridge capture is limited to 1920×1080 and the broker's packet budget. WUI validates the decoded PNG; downloads use a short lived browser object URL. |
 | Cameras with ONVIF or Baichuan event coverage | Availability, detections, rule snapshots and object metadata | WS or MQTT 5 | The bridge chooses device protocols. Rule schedules, zones and camera-owned actions beyond current motion/detection operations have no verified write path. |
 | Any configured bridge with WUI v1 and supported Baichuan settings | Fresh LED, spotlight, motion and AI readback | Private HTTPS | A fresh read is required after an uncertain settings write. PTZ uses a fresh position read. Legacy retained snapshots alone cannot clear a write fence. |

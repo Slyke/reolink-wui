@@ -116,23 +116,82 @@
       void reloadPresets();
     });
   });
+  type MonitorPoint = NonNullable<CameraDetail['position']>['monitorPoint'];
+  let monitorOpen = $state(false);
+  let monitor = $state<MonitorPoint>();
+  let monitorFeedback = $state<Feedback>('');
+  let autoReturn = $state(false), returnSeconds = $state<number>();
+  const showMonitor = $derived(!!ptz?.monitorPoint && ptz.read);
+  const validReturn = $derived(returnSeconds !== undefined && Number.isInteger(returnSeconds) && returnSeconds >= 10 && returnSeconds <= 300);
+  const updateMonitor = (point: MonitorPoint) => {
+    monitor = point;
+    autoReturn = point?.enabled ?? false;
+    returnSeconds = point?.seconds;
+  };
+  let monitorGeneration = 0;
+  const readMonitor = async () => {
+    const generation = ++monitorGeneration;
+    monitorFeedback = '';
+    monitor = undefined;
+    try {
+      const result = await ptzAction({op:'get_monitor_point'});
+      if (generation !== monitorGeneration) return;
+      if (result.outcome === 'confirmed' && result.data?.monitorPoint) updateMonitor(result.data.monitorPoint);
+      else monitorFeedback = outcomeFeedback(result);
+    } catch (err) {
+      if (generation === monitorGeneration) monitorFeedback = errorFeedback(err);
+    }
+  };
+  $effect(() => {
+    if (!showMonitor || !monitorOpen || !online) return;
+    untrack(() => { void readMonitor(); });
+    // Keep the monitor page in sync with changes made in the enlarged live view.
+    const changed = (event: Event) => {
+      const { id, point } = (event as CustomEvent<{ id: string; point: MonitorPoint }>).detail;
+      if (id !== camera.id) return;
+      monitorGeneration++;
+      updateMonitor(point);
+      monitorFeedback = '';
+    };
+    window.addEventListener('camera-monitor-point', changed);
+    return () => {
+      monitorGeneration++;
+      window.removeEventListener('camera-monitor-point', changed);
+    };
+  });
   const action = async (command: Record<string,unknown>) => {
     if (busy) return;
     const watch = ++positionWatch;
+    const monitorWrite = command.op === 'save_monitor_point' || command.op === 'set_monitor_return';
+    const monitorCommand = monitorWrite || command.op === 'goto_monitor_point';
+    let checkPosition = command.op !== 'status';
+    if (monitorCommand) monitorFeedback = '';
     busy = true; message = ''; error = '';
     try {
       const result = await ptzAction(command);
       message = outcomeFeedback(result, command.op === 'save_preset' && result.outcome === 'confirmed' ? t('preset-saved',{id:String(command.preset_id)}) : undefined);
+      if (monitorCommand) {
+        if (monitorWrite) {
+          checkPosition = result.outcome === 'unknown';
+          const point = result.data?.monitorPoint;
+          if (point) window.dispatchEvent(new CustomEvent('camera-monitor-point', {detail:{id:camera.id,point}}));
+          else if (result.outcome !== 'rejected') monitor = undefined;
+        }
+        if (result.reason === 'PTZ_MONITOR_UNSET' || result.reason === 'PTZ_READ_FAILED') monitor = undefined;
+        monitorFeedback = message;
+      }
       if (result.outcome === 'unverified' && (command.op === 'save_preset' || command.op === 'delete_preset')) presetChanged();
       if (result.outcome === 'confirmed' && (command.op === 'save_preset' || command.op === 'delete_preset')) {
         if (command.op === 'save_preset') preset = Number(command.preset_id);
         else { preset = undefined; message = outcomeFeedback(result, t('preset-deleted',{id:Number(command.preset_id)})); }
         presetChanged();
       }
-    } catch (err) { report(err); }
-    finally {
-      if (command.op !== 'status') await observePosition();
-      if (command.op === 'goto_preset' || command.op === 'set_zoom') {
+    } catch (err) {
+      report(err);
+      if (monitorCommand) monitorFeedback = error;
+    } finally {
+      if (checkPosition) await observePosition();
+      if (command.op === 'goto_preset' || command.op === 'goto_monitor_point' || command.op === 'set_zoom') {
         const settled = ptz?.read ? observeRecall(watch) : Promise.resolve();
         void settled.catch(report).finally(() => { if (!destroyed && watch === positionWatch) onmovement?.(); });
       }
@@ -288,6 +347,51 @@
           <button disabled={!online || busy || recovering || zoom === undefined} onclick={() => action({op:'set_zoom',position:zoom})}>{t('set-zoom')}</button>
         </div>
       {/if}
+      {#if showMonitor}
+        <details class="ptz-monitor settings-disclosure" bind:open={monitorOpen}>
+          <summary>{t('monitor-point')}</summary>
+          <div class="stack">
+            {#if !online}
+              <p class="muted">{t('error-CAMERA_OFFLINE')}</p>
+            {:else if monitorOpen}
+              {#if monitor}
+                {#if !monitor.configured}
+                  <p class="muted">{t(ptz.write ? 'monitor-point-aim' : 'monitor-point-empty')}</p>
+                {:else if ptz.write}
+                  <button disabled={busy || recovering} onclick={() => action({op:'goto_monitor_point'})}>{t('monitor-point-recall')}</button>
+                {/if}
+                {#if ptz.write}
+                  <button class:primary={!monitor.configured} disabled={busy || recovering}
+                    onclick={() => { if (!monitor?.configured || confirm(t('monitor-point-confirm'))) void action({op:'save_monitor_point'}); }}>
+                    {t(monitor.configured ? 'monitor-point-replace' : 'monitor-point-save')}
+                  </button>
+                {/if}
+                {#if monitor.configured}
+                  <form class="stack" onsubmit={e => {
+                    e.preventDefault();
+                    if (ptz.write && validReturn) void action({op:'set_monitor_return',enabled:autoReturn,seconds:returnSeconds});
+                  }}>
+                    <label class="check"><input type="checkbox" disabled={!ptz.write || busy || recovering} bind:checked={autoReturn} />{t('monitor-point-auto')}</label>
+                    <label>{t('monitor-point-delay')}<input type="number" min="10" max="300" step="1" required
+                      disabled={!ptz.write || busy || recovering} bind:value={returnSeconds} /></label>
+                    {#if ptz.write}
+                      <button class="primary" disabled={busy || recovering || !validReturn || (monitor.enabled === autoReturn && monitor.seconds === returnSeconds)}>
+                        {t('monitor-point-save-return')}
+                      </button>
+                    {/if}
+                  </form>
+                {/if}
+              {:else if !monitorFeedback}
+                <p class="muted" role="status">{t('loading')}</p>
+              {/if}
+              {#if monitorFeedback}
+                <div role="status"><RequestFeedback value={monitorFeedback} /></div>
+                {#if !monitor}<button disabled={busy} onclick={readMonitor}>{t('refresh-camera-settings')}</button>{/if}
+              {/if}
+            {/if}
+          </div>
+        </details>
+      {/if}
       <details class="ptz-details settings-disclosure">
         <summary>{t('presets-and-status')}</summary>
         <div class="stack">
@@ -302,6 +406,7 @@
                     </div></li>
                   {/each}
                 </ol>
+                <small>{t('preset-return-hint')}</small>
                 <label>{t('preset-go-back')}<select bind:value={preferences.returnPreset}>
                   <option value={null}>{t('preset-stay')}</option>
                   {#each ordered as item}<option value={item.id}>{item.id} · {item.name ?? item.id}</option>{/each}

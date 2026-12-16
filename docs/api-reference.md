@@ -446,7 +446,7 @@ The WUI checks grants per camera. Ordinary setting groups use `settings.<group>.
 
 #### `POST /api/v1/cameras/{camera}/ptz`
 
-`status` and `list_presets` require `ptz.read`. Other actions require `ptz.write`. Use `interrupts` on `stop` to reference the movement’s operation UUID. `list_presets` returns `data.presets` and saved `data.preferences` to permitted readers.
+`status`, `list_presets` and `get_monitor_point` require `ptz.read`. Other actions require `ptz.write`. Use `interrupts` on `stop` to reference the movement’s operation UUID. `list_presets` returns `data.presets` and saved `data.preferences` to permitted readers.
 
 ```http
 POST /api/v1/cameras/11111111-1111-4111-8111-111111111111/ptz HTTP/1.1
@@ -473,9 +473,20 @@ Content-Type: application/json
 }
 ```
 
+When `capabilities.ptz.monitorPoint` is true, use these actions at the same PTZ endpoint.
+
+| Action | Effect |
+| --- | --- |
+| `{"op":"get_monitor_point"}` | Reads the camera’s settings into `data.monitorPoint`, for example `{"configured":true,"enabled":true,"seconds":90}` |
+| `{"op":"save_monitor_point"}` | Saves or replaces the camera’s monitor point with its current view, preserving the auto-return settings |
+| `{"op":"set_monitor_return","enabled":true,"seconds":90}` | Sets the camera’s auto-return switch and delay in whole seconds (10–300), preserving the saved view |
+| `{"op":"goto_monitor_point"}` | Recalls the saved view now |
+
+Set a point before changing auto-return or recalling it. The bridge reads back the settings after writes. Accounts with `ptz.read` can see the reported settings in the response. A recall acknowledgement leaves the final position unverified.
+
 #### `PUT /api/v1/cameras/{camera}/ptz/preferences`
 
-Requires preset support plus PTZ read and write grants. `order` contains unique slots, `returnPreset` can be null, and `returnSeconds` is 1–86400. This write returns the preferences directly.
+Requires preset support plus PTZ read and write grants. `order` contains unique slots, `returnPreset` can be null, and `returnSeconds` is 1–86400. This write returns the preferences directly. The WUI schedules these returns after preset recalls and snapshots. The camera’s monitor point settings stay unchanged.
 
 ```http
 PUT /api/v1/cameras/11111111-1111-4111-8111-111111111111/ptz/preferences HTTP/1.1

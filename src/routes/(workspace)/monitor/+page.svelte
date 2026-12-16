@@ -226,12 +226,15 @@
     {#snippet cameraChoices()}
       <nav class="stack camera-list" aria-label={t('camera-access')}>
         {#each cameras as item, index (item.id)}
+          {@const status = cameraStatus(item)}
           {@const label = item.name ?? t('camera-generic', { index: index + 1 })}
           <div class="camera-selector-row">
             <button class="camera-choice" aria-pressed={item.id === selected} onclick={() => selected = item.id}>
               <strong>{label}</strong>
               <small>{item.model ?? t('model-unknown')}</small>
-              <span class="pill" data-status={cameraStatus(item)}>{t(cameraStatus(item))}</span>
+              <span class="pill" data-status={status} title={t(status)}>
+                <span>{t(item.identityPending ? 'identity-pending-short' : status)}</span>
+              </span>
             </button>
             <div class="camera-order-controls">
               {#each [-1, 1] as offset}

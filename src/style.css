@@ -138,7 +138,10 @@ header.mast { border-bottom: 1px solid var(--color-border); background: var(--co
 }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: .85rem; }
 .camera-selector-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; gap: var(--space-2); }
-.camera-list .camera-choice { display: grid; gap: .32rem; width: 100%; min-width: 0; text-align: left; overflow-wrap: anywhere; padding: .7rem; }
+.camera-list .camera-choice { display: grid; grid-template-columns: minmax(0, 1fr); gap: .32rem; width: 100%; min-width: 0; text-align: left; overflow-wrap: anywhere; padding: .7rem; }
+.camera-choice .pill { max-width: 100%; min-width: 0; }
+.camera-choice .pill::before { flex: none; }
+.camera-choice .pill > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .camera-order-controls { display: grid; align-content: center; gap: .25rem; }
 .camera-order-controls .icon-button { min-height: 2rem; width: 2.5rem; padding: .2rem; }
 .pill { display: inline-flex; width: max-content; align-items: center; gap: .45rem; border: 1px solid var(--color-border-strong); border-radius: 2rem; font-size: .73rem; padding: .16rem .55rem; }
@@ -318,18 +321,18 @@ details.panel[open] > summary { margin-bottom: var(--space-3); color: var(--colo
 .preset-keys.full button { padding-inline: .15rem; }
 .ptz-recall { flex-wrap: nowrap; }
 .camera-ptz summary { cursor: pointer; }
-.ptz-details { border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); }
-.ptz-details > summary {
+.camera-ptz > details { min-width: 0; overflow-wrap: anywhere; border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); }
+.camera-ptz > details > summary {
   min-height: 2.65rem; padding: .45rem var(--space-3); border-radius: inherit;
   background: var(--color-panel-strong); font-weight: 650;
 }
-.ptz-details > summary:hover, .ptz-details > summary:focus-visible { color: var(--color-start-ink); }
-.ptz-details[open] { border-color: var(--color-start-border); }
-.ptz-details[open] > summary {
+.camera-ptz > details > summary:is(:hover, :focus-visible) { color: var(--color-start-ink); }
+.camera-ptz > details[open] { border-color: var(--color-start-border); }
+.camera-ptz > details[open] > summary {
   border-radius: var(--radius-sm) var(--radius-sm) 0 0; border-bottom: 1px solid var(--color-start-border);
   color: var(--color-start-ink); background: var(--color-start-fill-strong);
 }
-.ptz-details > .stack { padding: var(--space-3); padding-inline-start: var(--space-4); }
+.camera-ptz > details > .stack { padding: var(--space-3); padding-inline-start: var(--space-4); }
 .camera-ptz .ptz-save[open] form { margin-top: var(--space-2); }
 @media (min-width: 60rem) {
   .live-dialog-body.with-ptz { grid-template-columns: minmax(0, 1fr) minmax(17rem, 22rem); }

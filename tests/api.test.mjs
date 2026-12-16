@@ -607,6 +607,43 @@ test('preset feedback distinguishes a stationary unknown target from a failed or
   }
 });
 
+test('monitor point settings use the camera independently of preset preferences and enforce grants and capabilities', async t => {
+  const bridge = await fixtureBridge();
+  t.after(()=>bridge.close());
+  const {app,runtime,incoming,seed,signIn} = await launch({bridges:[bridge.config]});
+  t.after(()=>app.close());
+  await seed({username:'monitor-operator',admin:true});
+  const headers = await signIn('monitor-operator');
+  await eventually(()=>runtime.bridges.get('lab').feedReady);
+  const [camera] = await runtime.sql.query("SELECT id FROM cameras WHERE remote_id='alpha'");
+  const base='/cameras/'+camera.id+'/ptz';
+  const ptz = (action,actor=headers)=>incoming({path:base,method:'POST',headers:actor,payload:{operationId:uuid(),action}});
+  const read={op:'get_monitor_point'}, save={op:'save_monitor_point'}, recall={op:'goto_monitor_point'};
+  const timer={op:'set_monitor_return',enabled:true,seconds:120};
+  const preferences={order:[2],returnPreset:2,returnSeconds:8};
+  assert.equal((await incoming({path:base+'/preferences',method:'PUT',headers,payload:preferences})).statusCode,200);
+  const reader = await seed({username:'monitor-reader'});
+  await runtime.sql.query('INSERT INTO grants VALUES ($1,$2,$3)',reader,camera.id,JSON.stringify(['view','ptz.read']));
+  const readHeaders = await signIn('monitor-reader');
+  assert.deepEqual((await ptz(read,readHeaders)).json().data.monitorPoint,{configured:false,enabled:false,seconds:45});
+  for (const action of [save,timer,recall]) assert.equal((await ptz(action,readHeaders)).statusCode,403);
+  assert.equal((await ptz(recall)).json().reason,'PTZ_MONITOR_UNSET');
+  for (const seconds of [9,301,10.5]) assert.equal((await ptz({...timer,seconds})).statusCode,400);
+  assert.equal((await ptz({...timer,save:true})).statusCode,400);
+  assert.deepEqual((await ptz(save)).json().data.monitorPoint,{configured:true,enabled:false,seconds:45});
+  assert.equal((await ptz(timer)).json().outcome,'confirmed');
+  assert.deepEqual((await ptz(read)).json().data.monitorPoint,{configured:true,enabled:true,seconds:120});
+  assert.equal((await ptz(recall)).json().outcome,'unverified');
+  assert.deepEqual((await ptz({op:'list_presets'})).json().data.preferences,preferences);
+  assert.deepEqual(bridge.requests.filter(cmd=>cmd.setting==='ptz').map(cmd=>cmd.action),[read,recall,save,timer,read,recall,{op:'list_presets'}]);
+  // A bridge that only advertises presets must never receive monitor point commands.
+  await bridge.snapshot('alpha','capabilities',{ptz:{supported:true,presets:true}});
+  await eventually(()=>!runtime.bridges.get('lab').state('alpha').get('capabilities')?.ptz?.monitor_point);
+  const before=bridge.requests.length;
+  for (const action of [read,save,timer,recall]) assert.equal((await ptz(action)).statusCode,422);
+  assert.equal(bridge.requests.length,before);
+});
+
 test('PTZ distinguishes a confirmed stop from an unknown stop and reports when another position read is due', async t => {
   const bridge = await fixtureBridge();
   t.after(()=>bridge.close());

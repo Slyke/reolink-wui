@@ -14,6 +14,10 @@ export const ptzSchema = z.discriminatedUnion('op', [
   object({ op: z.literal('stop') }),
   object({ op: z.literal('status') }),
   object({ op: z.literal('list_presets') }),
+  object({ op: z.literal('get_monitor_point') }),
+  object({ op: z.literal('save_monitor_point') }),
+  object({ op: z.literal('set_monitor_return'), enabled: z.boolean(), seconds: int(10, 300) }),
+  object({ op: z.literal('goto_monitor_point') }),
   object({ op: z.literal('delete_preset'), preset_id: int(0, 255) }),
   object({ op: z.literal('goto_preset'), preset_id: int(0, 255) }),
   object({ op: z.literal('save_preset'), preset_id: int(0, 255), replace: z.boolean().optional(), name: z.string().trim().min(1).refine(value => Buffer.byteLength(value) <= 32 && !/\p{Cc}/u.test(value)) }),
@@ -150,6 +154,8 @@ export const ptzData = ({ raw }: { raw: Envelope }) => {
   return { pan: num(raw.pan), tilt: num(raw.tilt), zoom: { position: num(zoom.position), range: range(zoom.range) } };
 };
 
+const monitorPoint = z.object({ configured: z.boolean(), enabled: z.boolean(), seconds: int(0, 65535) });
+
 export const statusPtz = ({ raw }: { raw: Envelope }) => {
   const position = raw.position ?? raw;
   const presets = Array.isArray(raw.presets) ? raw.presets.slice(0, 256).map(value => {
@@ -158,6 +164,7 @@ export const statusPtz = ({ raw }: { raw: Envelope }) => {
   }).filter(item => item.id !== undefined) : undefined;
   return {
     position: ptzData({ raw: record(position) }), presets,
+    monitorPoint: monitorPoint.safeParse(raw.monitor_point).data,
     stopped: bool(raw.stopped), interrupted: bool(raw.interrupted),
     receivedAt: date(raw.received_at)
   };
@@ -271,6 +278,7 @@ export const capabilities = ({ bridge, remote, grant, proxy = false }: {
     ptz: grant.has('ptz.read') || grant.has('ptz.write') ? {
       discovery, supported: bool(raw.supported), read: grant.has('ptz.read'), write: bridge.canCommand(remote) && grant.has('ptz.write'),
       pan: bool(raw.pan), tilt: bool(raw.tilt), diagonal: bool(raw.diagonal), directionalZoom: bool(raw.directional_zoom),
+      monitorPoint: raw.monitor_point === true,
       presets: bool(raw.presets), savePresets: raw.save_presets === true, deletePresets: raw.delete_presets === true, speed: range(raw.speed_range), zoom: range(raw.zoom_range), duration: range(raw.duration_ms)
     } : undefined,
     settings
@@ -300,6 +308,8 @@ export const validatePtz = ({ action, caps }: {
     if (caps?.supported !== false) return;
   } else if (caps?.supported) {
     if (action.op === 'status' || ((action.op === 'list_presets' || action.op === 'goto_preset') && caps.presets)) return;
+    if (caps.monitorPoint && action.op === 'get_monitor_point' && caps.read) return;
+    if (caps.monitorPoint && caps.write && (action.op === 'save_monitor_point' || action.op === 'set_monitor_return' || action.op === 'goto_monitor_point')) return;
     if (action.op === 'delete_preset' && caps.presets && caps.deletePresets && caps.write) return;
     if (action.op === 'save_preset' && caps.presets && caps.savePresets && caps.write) return;
     if (action.op === 'set_zoom' && allowedRange({ value: action.position, bounds: caps.zoom })) return;

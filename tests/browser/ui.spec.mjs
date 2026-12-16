@@ -213,8 +213,27 @@ for (const mode of ['browser','proxy']) {
       const reordered = [...originalOrder].reverse();
       await page.getByRole('button',{name:'Move '+originalOrder[1]+' up'}).click();
       await expect(cameraChoices).toHaveText(reordered);
+      const cameraListRoute = '**/v1/cameras';
+      await page.route(cameraListRoute, async route => {
+        const response = await route.fetch();
+        const json = await response.json();
+        Object.assign(json.cameras[0],{identityPending:true,model:null});
+        await route.fulfill({response,json});
+      });
       await page.reload();
       await expect(cameraChoices).toHaveText(reordered);
+      const pending = page.locator('.camera-choice').filter({hasText:'Verifying ID'});
+      await expect(pending.locator('.pill')).toHaveAttribute('title','Verifying camera identity');
+      await expect(pending.locator('small')).toHaveText('Model unreported');
+      expect(await pending.evaluate(card => {
+        const box = card.getBoundingClientRect();
+        return [...card.children].every(child => {
+          const rect = child.getBoundingClientRect();
+          return rect.left >= box.left && rect.right <= box.right && child.scrollWidth <= child.clientWidth;
+        });
+      })).toBe(true);
+      if (mode==='browser') await pending.locator('..').screenshot({path:test.info().outputPath('camera-status.png')});
+      await page.unroute(cameraListRoute);
       await expect(page.getByRole('button',{name:'Move '+reordered[0]+' up'})).toBeDisabled();
       await page.getByRole('button',{name:/^Loading dock/}).click();
       await expect(page.getByRole('heading',{name:'Loading dock'})).toBeVisible();
@@ -281,6 +300,27 @@ for (const mode of ['browser','proxy']) {
         } else expect(Math.abs((await columns.boundingBox()).width - live.width)).toBeLessThan(2);
       };
       await assertMonitorLayout();
+      const monitorPoint = page.locator('.monitor-columns > .camera-ptz .ptz-monitor');
+      await expect(monitorPoint.locator('summary')).toHaveText('Monitor point');
+      await monitorPoint.locator('summary').click();
+      await expect(monitorPoint.getByRole('button',{name:'Return to monitor point'})).toHaveCount(0);
+      await monitorPoint.getByRole('button',{name:'Set monitor point'}).click();
+      const autoReturn = monitorPoint.getByRole('checkbox',{name:'Auto-return after movement'});
+      const monitorDelay = monitorPoint.getByRole('spinbutton');
+      const saveReturn = monitorPoint.getByRole('button',{name:'Save auto-return'});
+      await expect(autoReturn).not.toBeChecked();
+      await expect(monitorDelay).toHaveValue('45');
+      await autoReturn.check();
+      await monitorDelay.fill('301');
+      await expect(saveReturn).toBeDisabled();
+      await monitorDelay.fill('90');
+      await saveReturn.click();
+      await expect(saveReturn).toBeDisabled();
+      await expect.poll(()=>bridge.requests.filter(r=>r.action?.op==='set_monitor_return').map(r=>r.action))
+        .toEqual([{op:'set_monitor_return',enabled:true,seconds:90}]);
+      await expect(monitorPoint.getByRole('button',{name:'Use current view'})).toBeEnabled();
+      if (mode==='browser') await monitorPoint.screenshot({path:test.info().outputPath('monitor-point.png')});
+      await monitorPoint.locator('summary').click();
       const detail = page.getByRole('dialog',{name:'Event details'});
       await feed.getByRole('button',{name:/^Pet /}).first().click();
       await expect(detail.getByText('Object coordinates are unavailable for this event.')).toHaveCount(0);
@@ -350,6 +390,14 @@ for (const mode of ['browser','proxy']) {
       await expect(expanded).toBeHidden();
       await page.setViewportSize({width:375,height:812});
       await assertMonitorLayout();
+      // A failed camera read must allow a fresh read without sending a write.
+      await page.route('**/ptz', route => route.fulfill({status:502,json:{error:'PTZ_READ_FAILED'}}), {times:1});
+      await monitorPoint.locator('summary').click();
+      await expect(monitorPoint.getByRole('button',{name:'Set monitor point'})).toHaveCount(0);
+      await monitorPoint.getByRole('button',{name:'Refresh settings'}).click();
+      await expect(monitorDelay).toHaveValue('90');
+      expect(await monitorPoint.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await monitorPoint.locator('summary').click();
       await expect(liveView.getByRole('button',{name:'Start live stream',exact:true})).toHaveCount(0);
       await expect(liveView.getByRole('button',{name:'Enlarge live view'})).toBeVisible();
       const cameraList = page.getByRole('group',{name:'Cameras',exact:true});
@@ -517,6 +565,13 @@ for (const mode of ['browser','proxy']) {
       }));
       await expect(modalPtz.getByLabel('Presets',{exact:true})).toBeVisible();
       await expect(modalPtz.getByRole('button',{name:'Recall preset'})).toBeVisible();
+      const modalPoint = modalPtz.locator('.ptz-monitor');
+      await modalPoint.locator('summary').click();
+      await expect(modalPoint.getByRole('checkbox')).toBeChecked();
+      await expect(modalPoint.getByRole('spinbutton')).toHaveValue('90');
+      await modalPoint.getByRole('button',{name:'Return to monitor point'}).click();
+      await expect.poll(()=>bridge.requests.some(r=>r.action?.op==='goto_monitor_point')).toBe(true);
+      await modalPoint.locator('summary').click();
       await expect(presetDetails.locator('.ptz-position')).toBeHidden();
       await expect(presetDetails.locator('.ptz-feedback')).toBeHidden();
       await modalPtz.getByRole('button',{name:'Read current position'}).click();
@@ -683,10 +738,12 @@ for (const mode of ['browser','proxy']) {
       const presetOptions = presetDetails.locator('details.ptz-save').filter({has:page.locator('summary',{hasText:'Preset order and return'})});
       await presetOptions.locator('summary').click();
       await presetOptions.getByRole('button',{name:'Move preset 3 earlier'}).click();
+      await expect(presetOptions.getByText(/This WUI timer/)).toBeVisible();
       await presetOptions.getByLabel('Return to preset').selectOption('2');
-      await presetOptions.getByLabel('Return after (seconds)').fill('8');
+      await presetOptions.getByLabel('Preset return delay (seconds)').fill('8');
       await presetOptions.getByRole('button',{name:'Save changes',exact:true}).click();
       await expect(statusBox).toContainText('Preset preferences saved');
+      expect(bridge.requests.filter(r=>r.action?.op==='set_monitor_return')).toHaveLength(1);
       await presetOptions.locator('summary').click();
       const deleteButton=modalPtz.getByRole('button',{name:'Delete preset',exact:true});
       page.once('dialog',d=>d.dismiss());

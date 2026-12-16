@@ -121,6 +121,16 @@ test('real bridge routes WUI callbacks, MQTT commands and all three event source
     assert.deepEqual(callbacks, expectedDeliveries);
   }
 
+  const ptz = action => request('/cameras/' + camera.id + '/ptz', 'POST', { operationId: uuid(), action });
+  const point = async () => (await ptz({op:'get_monitor_point'})).data.monitorPoint;
+  assert.equal((await request('/cameras/' + camera.id + '/capabilities')).ptz.monitorPoint, true);
+  const initial = await point();
+  const saved = await ptz({op:'save_monitor_point'});
+  assert.deepEqual(saved.data.monitorPoint, {...initial,configured:true});
+  assert.equal((await ptz({op:'set_monitor_return',enabled:true,seconds:75})).outcome, 'confirmed');
+  assert.deepEqual(await point(), {configured:true,enabled:true,seconds:75});
+  assert.equal((await ptz({op:'goto_monitor_point'})).outcome, 'unverified');
+
   const settings = '/cameras/' + camera.id + '/settings/leds';
   const current = (await request(settings)).values.leds.status_led;
   assert.equal(typeof current, 'boolean');
