@@ -296,7 +296,7 @@ details.panel[open] > summary { margin-bottom: var(--space-3); color: var(--colo
 .live-dialog.with-ptz > .stack { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); align-content: stretch; }
 .live-dialog.with-ptz .live-dialog-body { min-height: 0; overflow-y: auto; overflow-anchor: none; scrollbar-gutter: stable; align-content: start; }
 .ptz-feedback { box-sizing: border-box; block-size: 6.25em; min-width: 0; overflow: auto; scrollbar-gutter: stable; overflow-anchor: none; overflow-wrap: anywhere; border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: .45em .65em; }
-.ptz-feedback strong { display: block; margin-bottom: .25em; }
+.ptz-feedback > strong { display: block; margin-bottom: .25em; }
 .ptz-pad button:not(:disabled):is(:hover, :active) { transform: none; }
 .camera-ptz .ptz-position { font-variant-numeric: tabular-nums; }
 .preset-order { list-style: none; padding: 0; margin: 0; }
